@@ -32,3 +32,11 @@ XFYUN_VOICE=xiaoyan
 ```
 
 豆包 TTS 3.0 使用车端的 `DOUBAO_API_KEY`，默认音色为团子（`multi_female_tuanzi_v3_uranus_bigtts`），可通过 `DOUBAO_VOICE` 指定账号已开通的音色。讯飞免费版使用同一接口，`XFYUN_VOICE` 填当前应用已开通的发音人。
+
+## 车载唤醒
+
+在 `/etc/robot-voice.env` 设置 `VOICE_WAKE_WORD=你好机器人`，运行 `systemctl enable --now robot-voice`；修改已有服务的配置后需重启。监听由 robot-voice 管理，无需连接遥控客户端。默认选择第一块有录音通道的 ALSA 设备；可用 `VOICE_CAPTURE_DEVICE` 指定设备。无设备时每三秒重新枚举。
+
+可以直接说“你好机器人，现在几点了”，也可以先说唤醒词，停顿后在八秒内开始提问。停顿约 0.8 秒视为一句结束。环境声音在车上识别，只有唤醒后的提问文本进入对话接口。自主回答使用讯飞合成和车端配置的发音人，播放完毕恢复监听。
+
+安装时将 wake.py 放在 service.py 旁边，并将 robot-wan 的 `robot-voice-play` 可执行文件安装到同一目录。它通过本机 robotd 的 PlayAudio 流式播放回答；启用了 robotd API 鉴权时，语音服务环境需提供对应的 ROBOTD_API_TOKEN。
