@@ -61,12 +61,11 @@ const title = computed(() => `IP机器人远程操作客户端`)
       </div>
     </header>
 
-    <!-- 对照草图 1：左通栏(状态+模型占位)、中上(图传)、右上(动作按钮)、下横栏(操控+角落配置按钮) -->
     <main class="grid-body">
       <aside class="area-left">
         <dv-border-box-12 :color="['#00d8ff', '#1d6fff']">
           <div class="left-inner">
-            <RobotModel style="height: 50%;"/>
+            <RobotModel style="height: 50%" />
             <SystemStatusCard />
           </div>
         </dv-border-box-12>

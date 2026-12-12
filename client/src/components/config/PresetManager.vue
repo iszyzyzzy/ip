@@ -4,11 +4,9 @@ import { Camera, Play, Plus, RefreshCw, Trash2 } from 'lucide-vue-next'
 import type { ActionRecord } from '@/lib/types'
 import { useWanClient } from '@/lib/wan-client'
 
-import JoystickPad from '@/components/dashboard/sub/JoystickPad.vue'
+import HeadPose from './HeadPose.vue'
 import ServoDebugPanel from './ServoDebugPanel.vue'
-import { useInputController } from '@/lib/input-controller'
 
-const input = useInputController()
 const wan = useWanClient()
 const busy = ref(false)
 const msg = ref('')
@@ -24,17 +22,6 @@ const parts = [
   { id: 'right_arm', label: '右臂' },
 ] as const
 const activePart = ref<typeof parts[number]['id']>('head')
-function degrees(radians: unknown) {
-  return typeof radians === 'number' && Number.isFinite(radians)
-    ? (radians * 180 / Math.PI).toFixed(1) + '°' : '—'
-}
-const headAngles = computed(() => {
-  const neck = wan.state.value?.devices?.neck
-  return [
-    { label: '偏航', target: input.neckPose.yaw, actual: neck?.gm6020?.joint_position_rad },
-    { label: '俯仰', target: input.neckPose.pitch, actual: neck?.dm4310?.joint_position_rad },
-  ]
-})
 const presets = computed(() => wan.actions.value.filter(r => !r.deleted && r.action.preset))
 const runningName = computed(() => wan.state.value?.action || '')
 
@@ -206,7 +193,7 @@ async function remove() {
         <input v-model="name" class="dv-input" maxlength="64" :readonly="!!editing" />
       </label>
 
-      <div class="field">
+      <div v-if="wan.config.value" class="field">
         <span>包含部位</span>
         <div class="checks">
           <label v-if="wan.config.value?.left_arm?.enabled">
@@ -256,20 +243,7 @@ async function remove() {
             :class="{ active: activePart === part.id }" :aria-pressed="activePart === part.id"
             @click="activePart = part.id">{{ part.label }}</button>
         </div>
-        <div v-if="activePart === 'head'" class="pose-head">
-          <JoystickPad :size="220" :spring="false" :disabled="input.headDisabled.value" :disabled-label="input.headStatus.value"
-            :model-x="input.neckStick.x" :model-y="input.neckStick.y"
-            top-label="抬头" @change="input.setNeckStick" />
-          <div class="head-readout">
-            <table aria-label="头部角度">
-              <thead><tr><td></td><th scope="col">目标</th><!-- <th scope="col">实测</th> --></tr></thead>
-              <tbody><tr v-for="axis in headAngles" :key="axis.label">
-                <th scope="row">{{ axis.label }}</th><td>{{ degrees(axis.target) }}</td><!-- <td>{{ degrees(axis.actual) }}</td> -->
-              </tr></tbody>
-            </table>
-            <button class="dv-btn dv-btn-sm" :disabled="!input.canCenterHead.value" @click="input.centerHead()">头部回中</button>
-          </div>
-        </div>
+        <HeadPose v-if="activePart === 'head'" />
         <ServoDebugPanel v-else :arm="activePart" class="pose-arms" />
       </section>
     </div>
@@ -288,21 +262,10 @@ async function remove() {
 
 .pose-controls {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding: 12px;
 }
-.pose-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 24px;
-  padding: 12px;
-}
-.head-readout { display: grid; gap: 12px; }
-.head-readout table { border-spacing: 10px 5px; font-size: 13px; }
-.head-readout th { font-weight: normal; color: var(--text-dim); }
-.head-readout td { min-width: 5ch; text-align: right; font-variant-numeric: tabular-nums; }
 .pose-arms { height: auto; overflow: visible; }
 
 

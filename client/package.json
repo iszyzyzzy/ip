@@ -13,10 +13,12 @@
     "@kjgl77/datav-vue3": "^1.7.4",
     "@tauri-apps/api": "^2.5.0",
     "lucide-vue-next": "^0.511.0",
+    "three": "0.180.0",
     "vue": "^3.5.13"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.5.0",
+    "@types/three": "0.180.0",
     "@vitejs/plugin-vue": "^5.2.3",
     "typescript": "~5.8.3",
     "vite": "^6.3.5",
