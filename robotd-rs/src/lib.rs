@@ -4,6 +4,7 @@ pub mod config;
 pub mod control;
 pub mod drivers;
 pub mod h7;
+pub mod network;
 pub mod server;
 pub mod store;
 pub mod validation;

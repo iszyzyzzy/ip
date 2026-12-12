@@ -19,7 +19,7 @@ pub fn targets(t: &pb::Targets, cfg: &Config) -> Result<()> {
     if let Some(c) = &t.chassis {
         ensure!(cfg.chassis.enabled, "底盘已禁用");
         ensure!(
-            (0..=3).contains(&c.mode) && (100..=1000).contains(&c.ttl_ms),
+            (0..=3).contains(&c.mode) && (100..=2000).contains(&c.ttl_ms),
             "底盘模式或 TTL 无效"
         );
         range(
@@ -123,6 +123,68 @@ pub fn targets(t: &pb::Targets, cfg: &Config) -> Result<()> {
     }
     Ok(())
 }
+pub fn custom_curve(curve: &pb::CustomCurve) -> Result<()> {
+    let kfs = &curve.keyframes;
+    ensure!(
+        (2..=16).contains(&kfs.len()),
+        "自定义曲线关键帧数量须在 2～16 内"
+    );
+    for (i, k) in kfs.iter().enumerate() {
+        for (name, val) in [
+            ("t", k.t),
+            ("v", k.v),
+            ("in_t", k.in_t),
+            ("in_v", k.in_v),
+            ("out_t", k.out_t),
+            ("out_v", k.out_v),
+        ] {
+            ensure!(val.is_finite(), "关键帧 {} 的 {} 必须有限", i + 1, name);
+        }
+        range(k.t, 0.0, 1.0, "关键帧时间")?;
+        range(k.v, 0.0, 1.0, "关键帧进度")?;
+        range(k.in_t, 0.0, 1.0, "入点时间手柄")?;
+        range(k.in_v, 0.0, 1.0, "入点进度手柄")?;
+        range(k.out_t, 0.0, 1.0, "出点时间手柄")?;
+        range(k.out_v, 0.0, 1.0, "出点进度手柄")?;
+    }
+    let first = &kfs[0];
+    let last = &kfs[kfs.len() - 1];
+    ensure!(
+        first.t.abs() <= 1e-6 && first.v.abs() <= 1e-6,
+        "自定义曲线起点必须固定为 (0, 0)"
+    );
+    ensure!(
+        (last.t - 1.0).abs() <= 1e-6 && (last.v - 1.0).abs() <= 1e-6,
+        "自定义曲线终点必须固定为 (1, 1)"
+    );
+    for w in kfs.windows(2) {
+        let (a, b) = (&w[0], &w[1]);
+        ensure!(b.t - a.t >= 0.01, "相邻关键帧时间间隔须至少 0.01");
+        // 约束横向手柄落在相邻关键帧之间，保证时间函数单调非降、逆求解唯一。
+        ensure!(
+            a.out_t >= a.t - 1e-6 && a.out_t <= b.t + 1e-6,
+            "出点时间手柄须落在相邻关键帧区间内"
+        );
+        ensure!(
+            b.in_t >= a.t - 1e-6 && b.in_t <= b.t + 1e-6,
+            "入点时间手柄须落在相邻关键帧区间内"
+        );
+    }
+    Ok(())
+}
+
+pub fn motion_curve(curve_raw: i32, custom: Option<&pb::CustomCurve>) -> Result<pb::MotionCurve> {
+    let curve = pb::MotionCurve::try_from(curve_raw)
+        .map_err(|_| anyhow::anyhow!("未知的手臂运动曲线"))?;
+    if curve == pb::MotionCurve::Custom {
+        let c = custom.ok_or_else(|| anyhow::anyhow!("自定义曲线缺少关键帧"))?;
+        custom_curve(c)?;
+    } else if custom.is_some_and(|c| !c.keyframes.is_empty()) {
+        anyhow::bail!("仅自定义曲线可携带关键帧");
+    }
+    Ok(curve)
+}
+
 pub fn action(a: &pb::Action, cfg: &Config) -> Result<()> {
     validate_plan(a, cfg, false)
 }
@@ -153,8 +215,17 @@ fn validate_plan(a: &pb::Action, cfg: &Config, sequence: bool) -> Result<()> {
             "动作时间点必须递增且早于结束时间"
         );
         match (&s.targets, &s.event) {
-            (Some(t), None) => targets(t, cfg)?,
-            (None, Some(event)) => match &event.kind {
+            (Some(t), None) => {
+                motion_curve(s.motion_curve, s.custom_curve.as_ref())?;
+                targets(t, cfg)?;
+            }
+            (None, Some(event)) => {
+                ensure!(
+                    s.motion_curve == pb::MotionCurve::ServoNative as i32
+                        && s.custom_curve.as_ref().is_none_or(|c| c.keyframes.is_empty()),
+                    "事件步骤不能设置运动曲线"
+                );
+                match &event.kind {
                 Some(pb::sequence_event::Kind::EyeExpression(e)) => targets(
                     &pb::Targets {
                         eye_expression: Some(*e),
@@ -163,14 +234,15 @@ fn validate_plan(a: &pb::Action, cfg: &Config, sequence: bool) -> Result<()> {
                     cfg,
                 )?,
                 Some(pb::sequence_event::Kind::Sound(name)) => {
-                    ensure!(cfg.audio.enabled, "音频未启用");
+                    // 运行时语音失败会打日志并跳过，不因音频未启用阻断动作序列的保存与执行。
                     ensure!(
                         !name.is_empty() && !name.contains(['/', '\\', ':', '\0']),
                         "语音名须为音频文件的基本名称"
                     );
                 }
                 None => anyhow::bail!("缺少事件类型"),
-            },
+            }
+            }
             _ => anyhow::bail!("动作步骤须指定一个目标或事件"),
         }
         last = Some(s.at_ms);

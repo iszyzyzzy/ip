@@ -294,6 +294,10 @@ export function useInputController() {
       const wan = useWanClient()
       stopFeedbackWatch = watch(wan.state, () => {
         syncNeckFeedback()
+        if (!wan.state.value) {
+          mode.value = 'PARK'
+          stopAllInputs()
+        }
         if (wan.state.value?.latched) mode.value = 'PARK'
       }, { immediate: true })
       window.addEventListener('keydown', onKeyDown)

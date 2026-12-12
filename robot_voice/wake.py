@@ -31,8 +31,9 @@ def after_keyword(text, keyword):
         return text[match.end():].lstrip(" ，,。！？!?、：:")
 
 
-async def listen(keyword, busy, transcribe, respond):
+async def listen(keyword, busy, transcribe, respond, acknowledge):
     waiting = False
+    armed_until = 0
     threshold = float(os.getenv("VOICE_WAKE_RMS", "0.009"))
     while True:
         device = capture_device()
@@ -52,7 +53,6 @@ async def listen(keyword, busy, transcribe, respond):
             lead = deque(maxlen=2)
             frames = []
             quiet = 0
-            armed_until = 0
             while True:
                 raw = await asyncio.wait_for(proc.stdout.readexactly(3200), 4)
                 if busy():
@@ -79,14 +79,18 @@ async def listen(keyword, busy, transcribe, respond):
                 if not text or busy():
                     continue
                 question = after_keyword(text, keyword)
-                if question == "":
-                    armed_until = time.monotonic() + 8
-                    log.info("已唤醒，等待提问")
-                elif question or armed:
-                    # 回答时关闭采集，避免喇叭声音被识别成下一轮提问。
+                if question is not None or armed:
+                    # 提示音和回答都不能回灌给识别器。听完提示音再开始八秒倒计时。
                     proc.terminate()
                     await proc.communicate()
-                    await respond(question or text)
+                    armed_until = 0
+                    if question is not None:
+                        await acknowledge()
+                    if question == "":
+                        armed_until = time.monotonic() + 8
+                        log.info("已播放唤醒音，等待提问")
+                    else:
+                        await respond(question or text)
                     break
         except (OSError, asyncio.IncompleteReadError, asyncio.TimeoutError) as err:
             log.warning("录音设备暂不可用 %s：%s", device, err)
@@ -96,4 +100,5 @@ async def listen(keyword, busy, transcribe, respond):
             if proc and proc.returncode is None:
                 proc.kill()
                 await proc.communicate()
-        await asyncio.sleep(1)
+        if not armed_until:
+            await asyncio.sleep(1)

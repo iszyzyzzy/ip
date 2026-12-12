@@ -15,6 +15,7 @@ MAX_PAYLOAD = 80
 MAX_WIRE = 92
 INFO, CONFIG, STATE, TX, STATS, PING = range(1, 7)
 MOTOR_POSITION, MOTOR_STATUS, MOTOR_STOP, MOTOR_TUNE, MOTOR_ZERO = range(0x10, 0x15)
+MOTOR_HOME = 0x15
 ACK, RX, TX_RESULT = 0x80, 0x81, 0x82
 EXT, RTR, FD, BRS, ESI = 1, 2, 4, 8, 16
 STATUS_NAMES = ('成功', '参数无效', '队列忙或通道未关闭', '通道关闭或只听',
@@ -289,6 +290,26 @@ class Bridge:
             raise ValueError('电机掩码必须为 1、2 或 3')
         self.request(MOTOR_ZERO, channel, bytes([mask]))
 
+    def start_motor_home(self, motor, travel, effort, minimum_span, channel=2):
+        self.request(MOTOR_HOME, channel, struct.pack('<Bfff', motor, travel, effort, minimum_span))
+
+    def set_motor_encoder_range(self, motor, counts, channel=2):
+        maximum = 8191 if motor==1 else 65535
+        if motor not in (1, 2) or len(counts)!=2 or any(not 0<=count<=maximum for count in counts):
+            raise ValueError('机械端点编码器计数无效')
+        scale, offset = (math.tau/8192, 0) if motor==1 else (25.0/65535, -12.5)
+        self.request(MOTOR_HOME, channel, struct.pack('<Bff', motor, *(count*scale+offset for count in counts)))
+
+    def motor_home_status(self, motor, channel=2):
+        _, data = self.request(MOTOR_HOME, channel, bytes([motor]))
+        phase, reason, direction, fault, minimum, maximum, raw_min, raw_max = struct.unpack('<4B4f', data)
+        phases = ('空闲', '寻边', '回退', '成功', '中止')
+        reasons = ('无', '停止指令', '电机故障', '超时', '超出行程', '端点或跨度不一致', '超速')
+        return {'phase': phase, 'state': phases[phase], 'reason': reasons[reason],
+                'direction': {0: 0, 1: 1, 2: -1}[direction], 'fault': MOTOR_FAULTS[fault],
+                'min_deg': math.degrees(minimum), 'max_deg': math.degrees(maximum),
+                'encoder_min_rad': raw_min, 'encoder_max_rad': raw_max}
+
     def motor_tune(self, motor: int, position_kp: float, velocity_kp: float,
                    velocity_ki: float, max_velocity: float, max_output: float,
                    max_position: float = 12.5, channel: int = 1):
@@ -359,6 +380,14 @@ def main():
     position.add_argument('--gm', type=float, help='GM6020 目标角度，单位度')
     position.add_argument('--dm', type=float, help='DM4310 目标角度，单位度')
     position.add_argument('--seconds', type=float, default=0, help='运行秒数，0 表示直到 Ctrl+C')
+    home = commands.add_parser('motor-home', help='在 H7 上低速寻两端并重建软件零点')
+    home.add_argument('--axis', choices=('yaw', 'pitch'), required=True)
+    home.add_argument('--channel', type=int, choices=(1, 2, 3), default=2)
+    home.add_argument('--travel-deg', type=float, help='从起点向任一侧最多搜索的角度')
+    home.add_argument('--min-span-deg', type=float, help='允许的最小端到端跨度')
+    home.add_argument('--effort', type=float, help='偏航电流上限 A，或俯仰力矩上限 N·m')
+    home.add_argument('--encoder-range', type=int, nargs=2, metavar=('MIN', 'MAX'),
+                      help='使用手动确认的两个编码器计数，不驱动电机')
     for name, help_text in (('motor-status', '读取两个电机的状态'),
                             ('motor-stop', '停止选定电机'), ('motor-zero', '将停止电机的当前位置设为软件零点'),
                             ('motor-tune', '设置停止电机的闭环参数')):
@@ -400,6 +429,35 @@ def main():
         elif args.command == 'motor-zero':
             bridge.motor_zero(args.mask, args.channel)
             print('软件零点已设置')
+        elif args.command == 'motor-home':
+            motor, travel, effort, minimum_span = (
+                (1, 195, 0.45, 165) if args.axis == 'yaw' else (2, 72, 1.85, 54)
+            )
+            travel = args.travel_deg if args.travel_deg is not None else travel
+            effort = args.effort if args.effort is not None else effort
+            minimum_span = args.min_span_deg if args.min_span_deg is not None else minimum_span
+            if not bridge.info()['capabilities'] & 0x20:
+                raise IOError('H7 固件未提供板端寻边')
+            if args.encoder_range is not None:
+                bridge.set_motor_encoder_range(motor, args.encoder_range, args.channel)
+                print(json.dumps(bridge.motor_home_status(motor, args.channel), ensure_ascii=False))
+                return
+            bridge.start_motor_home(motor, math.radians(travel), effort, math.radians(minimum_span), args.channel)
+            try:
+                previous = None
+                while True:
+                    status = bridge.motor_home_status(motor, args.channel)
+                    phase = (status['phase'], status['direction'])
+                    if phase != previous:
+                        print(json.dumps(status, ensure_ascii=False), flush=True)
+                        previous = phase
+                    if status['phase'] == 3:
+                        break
+                    if status['phase'] not in (1, 2):
+                        raise IOError(f"寻边{status['state']}：{status['reason']}，{status['fault']}")
+                    time.sleep(0.1)
+            finally:
+                bridge.motor_stop(1 << (motor - 1), args.channel)
         elif args.command == 'motor-tune':
             bridge.motor_tune(args.motor, args.position_kp, args.velocity_kp, args.velocity_ki,
                               args.max_velocity, args.max_output, args.max_position, args.channel)

@@ -4,7 +4,7 @@ use crate::{
     h7::Bridge,
     pb,
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use serialport::SerialPort;
 use std::{
@@ -18,6 +18,7 @@ pub trait Devices: Send {
     fn begin(&mut self) -> Result<()>;
     fn apply(&mut self, t: &pb::Targets) -> Result<()>;
     fn configure_eyes(&mut self, settings: &Value, connect_tracking: bool) -> Result<()>;
+    fn release_control(&mut self) -> Result<()>;
     fn stop(&mut self) -> Result<()>;
     fn stop_chassis(&mut self) -> Result<()>;
     fn zero(&mut self, mask: u8) -> Result<()>;
@@ -54,6 +55,9 @@ impl Devices for Simulated {
             json!({"settings": settings, "connect_tracking": connect_tracking}),
         );
         Ok(())
+    }
+    fn release_control(&mut self) -> Result<()> {
+        self.chassis(&pb::ChassisTarget { mode: pb::ChassisMode::Park as i32, ..Default::default() })
     }
     fn stop(&mut self) -> Result<()> {
         self.record("stop", Value::Null);
@@ -350,125 +354,361 @@ impl Drop for Servo {
     }
 }
 
+type EyeClient = ep::eye_control_client::EyeControlClient<Channel>;
+
+async fn connect_eye(target: &str, cfg: ep::Config) -> Result<EyeClient> {
+    let channel = if let Some(path) = target.strip_prefix("unix:") {
+        #[cfg(unix)]
+        {
+            let path = path.to_owned();
+            Endpoint::try_from("http://[::]:50051")?
+                .connect_with_connector(tower::service_fn(move |_| {
+                    let path = path.clone();
+                    async move {
+                        tokio::net::UnixStream::connect(path)
+                            .await
+                            .map(hyper_util::rt::TokioIo::new)
+                    }
+                }))
+                .await
+                .context("连接 Unix socket")?
+        }
+        #[cfg(not(unix))]
+        anyhow::bail!("此平台不支持眼屏 Unix socket：{path}");
+    } else {
+        Endpoint::from_shared(format!("http://{}", target.trim_start_matches("http://")))?
+            .connect()
+            .await
+            .context("建立 TCP 连接")?
+    };
+    let track = cfg.mode == Some(ep::Mode::Ifacialmocap as i32)
+        && cfg.phone_ip.as_ref().is_some_and(|ip| !ip.is_empty());
+    let mut eye = EyeClient::new(channel);
+    eye.configure(cfg).await.context("恢复眼屏配置")?;
+    if track {
+        eye.connect_tracking(ep::Empty {})
+            .await
+            .context("启动面捕")?;
+    }
+    Ok(eye)
+}
+
+const ARM_NAMES: [&str; 2] = ["left_arm", "right_arm"];
+const RETRY: Duration = Duration::from_secs(1);
+
+#[derive(Debug)]
+pub struct DeviceOffline(pub String);
+impl std::fmt::Display for DeviceOffline {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for DeviceOffline {}
+
 pub struct Hardware {
     cfg: Config,
     board: Option<Bridge>,
     arms: [Option<Servo>; 2],
-    eye: Option<ep::eye_control_client::EyeControlClient<Channel>>,
+    eye: Option<EyeClient>,
+    eye_probe: Option<tokio::task::JoinHandle<Result<(EyeClient, ep::State)>>>,
     rt: tokio::runtime::Handle,
     state: Value,
     times: HashMap<String, Instant>,
     requested_mode: Option<i32>,
     next_neck: Instant,
-    next_arm: Instant,
+    next_arm: [Instant; 2],
+    retry_arm: [Instant; 2],
+    opening_arm: [Option<tokio::task::JoinHandle<Result<Servo>>>; 2],
+    retry_board: Instant,
+    opening_board: Option<tokio::task::JoinHandle<Result<(Bridge, Vec<u8>)>>>,
+    retry_channel: [Instant; 2],
+    channel_ready: [bool; 2],
+    neck_configured: bool,
+    neck_supported: bool,
     next_eye: Instant,
-    poll_index: usize,
+    poll_index: [usize; 2],
 }
 impl Hardware {
     pub fn connect(cfg: Config, rt: tokio::runtime::Handle) -> Result<Self> {
-        let eye_cfg: ep::Config = serde_json::from_value(cfg.eyes.settings.clone())?;
         let mut h = Self {
             cfg,
             board: None,
             arms: [None, None],
             eye: None,
+            eye_probe: None,
             rt,
             state: json!({"chassis":{},"neck":{},"left_arm":{},"right_arm":{},"eyes":{}}),
             times: HashMap::new(),
             requested_mode: None,
             next_neck: Instant::now(),
-            next_arm: Instant::now(),
+            next_arm: [Instant::now(); 2],
+            retry_arm: [Instant::now(); 2],
+            opening_arm: [None, None],
+            retry_board: Instant::now(),
+            opening_board: None,
+            retry_channel: [Instant::now(); 2],
+            channel_ready: [false; 2],
+            neck_configured: false,
+            neck_supported: false,
             next_eye: Instant::now(),
-            poll_index: 0,
+            poll_index: [0; 2],
         };
-        if h.cfg.neck.enabled || h.cfg.chassis.enabled {
-            let mut b = Bridge::open(&h.cfg.h7)?;
-            let (_, info) = b.request(1, 0, vec![])?;
-            ensure!(info.len() >= 8, "H7 INFO 长度错误");
-            ensure!(
-                !h.cfg.neck.enabled || info[..3] >= [1, 1, 0][..],
-                "H7 需要 v1.1.0 或更新固件"
-            );
-            h.state["h7"] = json!({"firmware":format!("{}.{}.{}",info[0],info[1],info[2]),"board":String::from_utf8_lossy(&info[8..])});
-            h.board = Some(b);
-            let b = h.board.as_mut().unwrap();
-            if h.cfg.neck.enabled {
-                b.motor_stop(3)?;
-                b.configure(1, 1000000)?;
-                b.motor_tune(1, &h.cfg.neck.yaw.tuning)?;
-                b.motor_tune(2, &h.cfg.neck.pitch.tuning)?;
-            }
-            if h.cfg.chassis.enabled {
-                b.configure(h.cfg.chassis.channel, 500000)?;
-            }
-        }
-        for (i, a) in [h.cfg.left_arm.clone(), h.cfg.right_arm.clone()]
-            .into_iter()
-            .enumerate()
-        {
-            if a.enabled {
-                h.arms[i] = Some(Servo::open(a)?);
-            }
-        }
-        if h.cfg.eyes.enabled {
-            let target = h.cfg.eyes.target.clone();
-            let channel = h.rt.block_on(async {
-                if let Some(path) = target.strip_prefix("unix:") {
-                    #[cfg(unix)]
-                    {
-                        let path = path.to_string();
-                        Endpoint::try_from("http://[::]:50051")?
-                            .connect_with_connector(tower::service_fn(move |_| {
-                                let path = path.clone();
-                                async move {
-                                    tokio::net::UnixStream::connect(path)
-                                        .await
-                                        .map(hyper_util::rt::TokioIo::new)
-                                }
-                            }))
-                            .await
-                            .map_err(anyhow::Error::from)
-                    }
-                    #[cfg(not(unix))]
-                    {
-                        let _ = path;
-                        anyhow::bail!(
-                            "Windows 实机眼屏 AF_UNIX 连接请使用 Linux 部署；模拟模式无需连接"
-                        );
-                    }
-                } else {
-                    Endpoint::from_shared(format!(
-                        "http://{}",
-                        target.trim_start_matches("http://")
-                    ))?
-                    .connect()
-                    .await
-                    .map_err(anyhow::Error::from)
-                }
-            })?;
-            let mut eye = ep::eye_control_client::EyeControlClient::new(channel);
-            h.rt.block_on(async {
-                tokio::time::timeout(Duration::from_millis(300), eye.configure(eye_cfg.clone()))
-                    .await
-            })??;
-            if eye_cfg.mode == Some(ep::Mode::Ifacialmocap as i32)
-                && eye_cfg.phone_ip.as_ref().is_some_and(|ip| !ip.is_empty())
-            {
-                h.rt.block_on(async {
-                    tokio::time::timeout(
-                        Duration::from_millis(300),
-                        eye.connect_tracking(ep::Empty {}),
-                    )
-                    .await
-                })??;
-            }
-            h.eye = Some(eye);
-        }
-        h.begin()?;
-        h.stop()?;
         h.poll()?;
         Ok(h)
     }
+    fn offline(&mut self, key: &str, e: &anyhow::Error) {
+        let message = format!("{e:#}");
+        if self.state[key]["error"].as_str() != Some(&message) {
+            eprintln!("{key} 离线：{message}");
+        }
+        self.state[key] = json!({"online":false, "error":message});
+    }
+    fn online(&mut self, key: &str) {
+        eprintln!("{key} 已连接");
+        self.state[key] = json!({"online":true});
+    }
+    fn unavailable(&self, key: &str) -> anyhow::Error {
+        DeviceOffline(format!(
+            "{key}：{}",
+            self.state[key]["error"].as_str().unwrap_or("设备未就绪")
+        ))
+        .into()
+    }
+    fn arm_failed(&mut self, i: usize, e: anyhow::Error) -> anyhow::Error {
+        if let Some(mut arm) = self.arms[i].take() {
+            let _ = arm.stop();
+        }
+        self.offline(ARM_NAMES[i], &e);
+        self.retry_arm[i] = Instant::now() + RETRY;
+        self.unavailable(ARM_NAMES[i])
+    }
+    fn poll_arm(&mut self, i: usize, now: Instant) -> Result<()> {
+        let cfg = if i == 0 {
+            &self.cfg.left_arm
+        } else {
+            &self.cfg.right_arm
+        };
+        if !cfg.enabled || now < self.retry_arm[i] {
+            return Ok(());
+        }
+        if self.arms[i].is_none() {
+            let Some(task) = &self.opening_arm[i] else {
+                let cfg = cfg.clone();
+                let path = cfg.port.clone();
+                self.opening_arm[i] = Some(self.rt.spawn_blocking(move || {
+                    Servo::open(cfg).with_context(|| format!("打开 {path}"))
+                }));
+                return Ok(());
+            };
+            if !task.is_finished() {
+                return Ok(());
+            }
+            let mut arm = self.rt.block_on(self.opening_arm[i].take().unwrap())??;
+            arm.stop()?;
+            self.arms[i] = Some(arm);
+            self.online(ARM_NAMES[i]);
+        }
+        let arm = self.arms[i].as_mut().unwrap();
+        if let Some((index, value)) = arm.poll()? {
+            self.state[ARM_NAMES[i]][index.to_string()] = value;
+        }
+        if now >= self.next_arm[i] && arm.pending.is_none() {
+            arm.query(self.poll_index[i])?;
+            self.poll_index[i] = (self.poll_index[i] + 1) % 4;
+            self.next_arm[i] = now + Duration::from_millis(100);
+        }
+        Ok(())
+    }
+    fn disconnect_board(&mut self, e: anyhow::Error) {
+        self.board = None;
+        self.channel_ready = [false; 2];
+        self.neck_configured = false;
+        self.requested_mode = None;
+        self.times.clear();
+        self.offline("h7", &e);
+        if self.cfg.chassis.enabled {
+            self.offline("chassis", &e);
+        }
+        if self.cfg.neck.enabled {
+            self.offline("neck", &e);
+        }
+        self.retry_board = Instant::now() + RETRY;
+    }
+    fn open_board(&mut self, now: Instant) {
+        if self.board.is_some() || !(self.cfg.chassis.enabled || self.cfg.neck.enabled) {
+            return;
+        }
+        if let Some(task) = &self.opening_board {
+            if !task.is_finished() {
+                return;
+            }
+            match self
+                .rt
+                .block_on(self.opening_board.take().unwrap())
+                .map_err(anyhow::Error::from)
+                .and_then(|r| r)
+            {
+                Ok((board, info)) => {
+                    self.neck_supported = info[..3] >= [1, 1, 0][..];
+                    self.board = Some(board);
+                    self.online("h7");
+                    self.state["h7"]["firmware"] =
+                        json!(format!("{}.{}.{}", info[0], info[1], info[2]));
+                    self.state["h7"]["board"] = json!(String::from_utf8_lossy(&info[8..]));
+                    self.retry_channel = [now; 2];
+                }
+                Err(e) => self.disconnect_board(e),
+            }
+        } else if now >= self.retry_board {
+            let cfg = self.cfg.h7.clone();
+            self.opening_board = Some(self.rt.spawn_blocking(move || {
+                let mut board =
+                    Bridge::open(&cfg).with_context(|| format!("打开 H7 {}", cfg.port))?;
+                let (_, info) = board.request(1, 0, vec![]).context("读取 H7 INFO")?;
+                ensure!(info.len() >= 8, "H7 INFO 长度错误");
+                Ok((board, info))
+            }));
+        }
+    }
+    fn channel_failed(&mut self, i: usize, e: anyhow::Error) -> anyhow::Error {
+        let key = ["chassis", "neck"][i];
+        if e.is::<crate::h7::AckTimeout>()
+            || e.is::<std::io::Error>()
+            || e.is::<serialport::Error>()
+        {
+            self.disconnect_board(e);
+            return self.unavailable(key);
+        }
+        if self.channel_ready[i]
+            && let Some(b) = &mut self.board
+        {
+            let stopped = if i == 0 {
+                b.send(self.cfg.chassis.channel, 0x111, &[0; 8])
+            } else {
+                b.motor_stop(self.cfg.neck.channel, 3)
+            };
+            if let Err(stop) = stopped {
+                eprintln!("{key} 停止未确认：{stop:#}");
+            }
+        }
+        self.offline(key, &e);
+        if i == 1 && self.channel_ready[i] {
+            self.neck_configured = false;
+        }
+        self.channel_ready[i] = false;
+        self.retry_channel[i] = Instant::now() + RETRY;
+        if i == 0 {
+            self.times.clear();
+            self.requested_mode = None;
+        }
+        self.unavailable(key)
+    }
+    fn init_channel(&mut self, i: usize) -> Result<()> {
+        if i == 0 {
+            self.board
+                .as_mut()
+                .unwrap()
+                .configure(self.cfg.chassis.channel, 500000)?;
+            self.can(0x111, &[0; 8])?;
+            self.can(0x421, &[1])?;
+        } else {
+            ensure!(self.neck_supported, "颈部需要 H7 v1.1.0 或更新固件");
+            let channel = self.cfg.neck.channel;
+            let b = self.board.as_mut().unwrap();
+            if !self.neck_configured {
+                b.motor_stop(channel, 3)?;
+                b.configure(channel, 1000000)?;
+                b.motor_tune(channel, 1, &self.cfg.neck.yaw.tuning)?;
+                b.motor_tune(channel, 2, &self.cfg.neck.pitch.tuning)?;
+                self.neck_configured = true;
+            }
+            if let Some(path) = std::env::var_os("ROBOTD_HEAD_ENCODERS") {
+                #[derive(serde::Deserialize)]
+                struct Axis {
+                    encoder_range: [u16; 2],
+                }
+                #[derive(serde::Deserialize)]
+                struct Calibration {
+                    yaw: Axis,
+                    pitch: Axis,
+                }
+                let file = std::fs::File::open(&path)
+                    .map_err(|e| anyhow::anyhow!("打开云台端点文件 {path:?}：{e}"))?;
+                let ranges: Calibration = serde_json::from_reader(file)?;
+                for (id, axis) in [(1, ranges.yaw), (2, ranges.pitch)] {
+                    b.restore_encoder_range(channel, id, axis.encoder_range)
+                        .with_context(|| format!("恢复云台轴 {id} 机械中点"))?;
+                }
+                eprintln!("H7 已恢复偏航和俯仰机械中点");
+            }
+        }
+        self.channel_ready[i] = true;
+        self.online(["chassis", "neck"][i]);
+        Ok(())
+    }
+    fn poll_eye(&mut self, now: Instant) {
+        if !self.cfg.eyes.enabled {
+            return;
+        }
+        if let Some(probe) = &self.eye_probe {
+            if !probe.is_finished() {
+                return;
+            }
+            let result = self
+                .rt
+                .block_on(self.eye_probe.take().unwrap())
+                .map_err(anyhow::Error::from)
+                .and_then(|r| r);
+            match result {
+                Ok((eye, state)) => {
+                    if self.eye.is_none() {
+                        eprintln!("眼屏已连接：{}", self.cfg.eyes.target);
+                    }
+                    self.eye = Some(eye);
+                    self.state["eyes"] = json!(state);
+                }
+                Err(e) => {
+                    self.eye = None;
+                    let message = format!("眼屏 {}：{e:#}", self.cfg.eyes.target);
+                    if self.state["eyes"]["error"].as_str() != Some(&message) {
+                        eprintln!("{message}，1 秒后重连");
+                    }
+                    self.state["eyes"] = json!({"error":message});
+                }
+            }
+            self.next_eye =
+                now + Duration::from_millis(if self.eye.is_some() { 500 } else { 1000 });
+        }
+        if now < self.next_eye {
+            return;
+        }
+        let client = self.eye.clone();
+        let target = self.cfg.eyes.target.clone();
+        let settings = self.cfg.eyes.settings.clone();
+        if client.is_none() && self.state["eyes"]["error"].is_null() {
+            self.state["eyes"] = json!({"error":format!("正在连接眼屏 {target}")});
+        }
+        // 眼屏掉线时，连接和探活超时不能占住底盘续期及急停的控制线程。
+        self.eye_probe = Some(self.rt.spawn(async move {
+            let mut client = match client {
+                Some(client) => client,
+                None => tokio::time::timeout(
+                    Duration::from_secs(2),
+                    connect_eye(&target, serde_json::from_value(settings)?),
+                )
+                .await
+                .context("连接并配置眼屏超时")??,
+            };
+            let state =
+                tokio::time::timeout(Duration::from_millis(300), client.get_state(ep::Empty {}))
+                    .await
+                    .context("读取眼屏状态超时")?
+                    .context("读取眼屏状态")?
+                    .into_inner();
+            Ok((client, state))
+        }));
+    }
+
     fn finish_arm_pending(&mut self, i: usize) -> Result<&mut Servo> {
         let pending = self.arms[i]
             .as_mut()
@@ -488,8 +728,42 @@ impl Hardware {
         let ch = self.cfg.chassis.channel;
         self.board()?.send(ch, id, data)
     }
+    fn stop_arms(&mut self) {
+        for i in 0..2 {
+            if let Some(arm) = &mut self.arms[i]
+                && let Err(e) = arm.stop()
+            {
+                self.arm_failed(i, e);
+            }
+        }
+    }
+    fn drive_chassis(&mut self, t: &pb::ChassisTarget) -> Result<()> {
+        if self.requested_mode != Some(t.mode) {
+            self.can(0x111, &[0; 8])?;
+            self.can(0x141, &[t.mode as u8])?;
+            self.requested_mode = Some(t.mode);
+            self.times.remove("mode");
+        }
+        let sys = &self.state["chassis"]["system"];
+        let mode = &self.state["chassis"]["mode"];
+        let fresh = ["system", "mode"].iter().all(|k| {
+            self.times.get(*k).is_some_and(|t| {
+                t.elapsed() < Duration::from_millis(self.cfg.chassis.feedback_timeout_ms)
+            })
+        });
+        let ready = fresh
+            && sys["state"] == 0
+            && sys["fault_bits"] == 0
+            && sys["control_mode"] == 1
+            && mode["mode"] == t.mode
+            && mode["switching"] == false;
+        self.can(0x111, &if ready { chassis_payload(t) } else { [0; 8] })?;
+        self.state["chassis"]["ready"] = json!(ready);
+        Ok(())
+    }
     fn neck_status(&mut self) -> Result<()> {
-        let (_, data) = self.board()?.request(0x11, 1, vec![])?;
+        let channel = self.cfg.neck.channel;
+        let (_, data) = self.board()?.request(0x11, channel, vec![])?;
         ensure!(data.len() == 68, "电机状态长度错误");
         let states = ["停止", "等待使能反馈", "位置控制", "故障停止"];
         let faults = [
@@ -534,29 +808,50 @@ impl Hardware {
 }
 impl Devices for Hardware {
     fn begin(&mut self) -> Result<()> {
-        if self.cfg.chassis.enabled {
-            self.can(0x421, &[1])?;
+        if self.channel_ready[0]
+            && let Err(e) = self.can(0x421, &[1])
+        {
+            self.channel_failed(0, e);
         }
         Ok(())
     }
     fn apply(&mut self, t: &pb::Targets) -> Result<()> {
+        if t.chassis.is_some() && !self.channel_ready[0] {
+            return Err(self.unavailable("chassis"));
+        }
         if let Some(n) = &t.neck {
+            if !self.channel_ready[1] {
+                return Err(self.unavailable("neck"));
+            }
             let yaw = n
                 .yaw_rad
                 .map(|v| v * self.cfg.neck.yaw.direction as f64 + self.cfg.neck.yaw.offset_rad);
             let pitch = n
                 .pitch_rad
                 .map(|v| v * self.cfg.neck.pitch.direction as f64 + self.cfg.neck.pitch.offset_rad);
-            self.board()?.motor_position(yaw, pitch)?;
+            let channel = self.cfg.neck.channel;
+            self.board()?
+                .motor_position(channel, yaw, pitch)
+                .map_err(|e| self.channel_failed(1, e))?;
         }
         for (i, t) in [&t.left_arm, &t.right_arm].into_iter().enumerate() {
             if let Some(t) = t {
-                self.finish_arm_pending(i)?.target(t)?;
+                if self.arms[i].is_none() {
+                    return Err(self.unavailable(ARM_NAMES[i]));
+                }
+                self.finish_arm_pending(i)
+                    .and_then(|arm| arm.target(t))
+                    .map_err(|e| self.arm_failed(i, e))?;
             }
         }
         if let Some(target) = &t.servo {
-            self.finish_arm_pending(usize::from(target.right_arm))?
-                .manual(target)?;
+            let i = usize::from(target.right_arm);
+            if self.arms[i].is_none() {
+                return Err(self.unavailable(ARM_NAMES[i]));
+            }
+            self.finish_arm_pending(i)
+                .and_then(|arm| arm.manual(target))
+                .map_err(|e| self.arm_failed(i, e))?;
         }
         if t.eyes.is_some() || t.eye_expression.is_some() || t.blink.is_some() {
             let result: Result<()> = (|| {
@@ -587,8 +882,11 @@ impl Devices for Hardware {
                 Ok(())
             })();
             if let Err(e) = result {
-                eprintln!("眼屏目标下发失败：{e}");
-                self.state["eyes"] = json!({"error": e.to_string()});
+                return Err(DeviceOffline(format!(
+                    "眼屏 {} 目标下发失败：{e:#}",
+                    self.cfg.eyes.target
+                ))
+                .into());
             }
         }
         Ok(())
@@ -610,65 +908,84 @@ impl Devices for Hardware {
             }
             Ok::<_, anyhow::Error>(())
         })?;
+        self.cfg.eyes.settings = settings.clone();
         Ok(())
     }
+    fn release_control(&mut self) -> Result<()> {
+        let parked = if self.channel_ready[0] {
+            self.chassis(&pb::ChassisTarget {
+                mode: pb::ChassisMode::Park as i32,
+                ..Default::default()
+            })
+        } else {
+            Ok(())
+        };
+        self.stop_arms();
+        parked
+    }
     fn stop(&mut self) -> Result<()> {
-        let mut errors = Vec::new();
-        if self.cfg.chassis.enabled
-            && self.board.is_some()
-            && let Err(e) = self.stop_chassis()
+        if self.channel_ready[0] {
+            self.requested_mode = None;
+            let _ = self.chassis(&pb::ChassisTarget {
+                mode: pb::ChassisMode::Park as i32,
+                ..Default::default()
+            });
+        }
+        let channel = self.cfg.neck.channel;
+        if self.channel_ready[1]
+            && let Err(e) = self.board()?.motor_stop(channel, 3)
         {
-            errors.push(e.to_string());
+            self.channel_failed(1, e);
         }
-        if self.cfg.neck.enabled
-            && self.board.is_some()
-            && let Err(e) = self.board()?.motor_stop(3)
-        {
-            errors.push(e.to_string());
-        }
-        for a in self.arms.iter_mut().flatten() {
-            if let Err(e) = a.stop() {
-                errors.push(e.to_string());
-            }
-        }
-        ensure!(errors.is_empty(), "停止失败：{}", errors.join("；"));
+        self.stop_arms();
         Ok(())
     }
     fn stop_chassis(&mut self) -> Result<()> {
-        self.can(0x111, &[0; 8])?;
-        Ok(())
+        if !self.channel_ready[0] {
+            return Err(self.unavailable("chassis"));
+        }
+        self.can(0x111, &[0; 8])
+            .map_err(|e| self.channel_failed(0, e))
     }
     fn zero(&mut self, mask: u8) -> Result<()> {
-        self.board()?.motor_zero(mask)
+        let channel = self.cfg.neck.channel;
+        if !self.channel_ready[1] {
+            return Err(self.unavailable("neck"));
+        }
+        self.board()?
+            .motor_zero(channel, mask)
+            .map_err(|e| self.channel_failed(1, e))
     }
     fn chassis(&mut self, t: &pb::ChassisTarget) -> Result<()> {
-        if self.requested_mode != Some(t.mode) {
-            self.can(0x111, &[0; 8])?;
-            self.can(0x141, &[t.mode as u8])?;
-            self.requested_mode = Some(t.mode);
-            self.times.remove("mode");
+        if !self.channel_ready[0] {
+            return Err(self.unavailable("chassis"));
         }
-        let sys = &self.state["chassis"]["system"];
-        let mode = &self.state["chassis"]["mode"];
-        let fresh = ["system", "mode"].iter().all(|k| {
-            self.times.get(*k).is_some_and(|t| {
-                t.elapsed() < Duration::from_millis(self.cfg.chassis.feedback_timeout_ms)
-            })
-        });
-        let ready = fresh
-            && sys["state"] == 0
-            && sys["fault_bits"] == 0
-            && sys["control_mode"] == 1
-            && mode["mode"] == t.mode
-            && mode["switching"] == false;
-        self.can(0x111, &if ready { chassis_payload(t) } else { [0; 8] })?;
-        self.state["chassis"]["ready"] = json!(ready);
-        Ok(())
+        self.drive_chassis(t).map_err(|e| self.channel_failed(0, e))
     }
     fn poll(&mut self) -> Result<()> {
         let now = Instant::now();
+        self.open_board(now);
+        if let Some(board) = &mut self.board
+            && let Err(e) = board.poll()
+        {
+            self.disconnect_board(e);
+        }
+        if self.board.is_some() {
+            for (i, enabled) in [self.cfg.chassis.enabled, self.cfg.neck.enabled]
+                .into_iter()
+                .enumerate()
+            {
+                if enabled
+                    && self.board.is_some()
+                    && !self.channel_ready[i]
+                    && now >= self.retry_channel[i]
+                    && let Err(e) = self.init_channel(i)
+                {
+                    self.channel_failed(i, e);
+                }
+            }
+        }
         if let Some(b) = &mut self.board {
-            b.poll()?;
             for _ in 0..256 {
                 let Some(p) = b.frames.pop_front() else { break };
                 if p.channel != self.cfg.chassis.channel || p.flags != 0 || p.payload.len() < 9 {
@@ -688,52 +1005,18 @@ impl Devices for Hardware {
             );
             self.state["chassis"]["host_rx_dropped"] = json!(b.dropped);
         }
-        if self.cfg.neck.enabled && now >= self.next_neck {
-            self.neck_status()?;
+        if self.channel_ready[1] && now >= self.next_neck {
+            if let Err(e) = self.neck_status() {
+                self.channel_failed(1, e);
+            }
             self.next_neck = now + Duration::from_millis(200);
         }
-        for (i, a) in self.arms.iter_mut().enumerate() {
-            if let Some(a) = a
-                && let Some((index, value)) = a.poll()?
-            {
-                self.state[if i == 0 { "left_arm" } else { "right_arm" }][index.to_string()] =
-                    value;
+        for i in 0..2 {
+            if let Err(e) = self.poll_arm(i, now) {
+                self.arm_failed(i, e);
             }
         }
-        if now >= self.next_arm && self.arms.iter().flatten().all(|a| a.pending.is_none()) {
-            let items: Vec<_> = self
-                .arms
-                .iter()
-                .enumerate()
-                .filter(|(_, a)| a.is_some())
-                .flat_map(|(i, _)| (0..4).map(move |j| (i, j)))
-                .collect();
-            if !items.is_empty() {
-                let (i, j) = items[self.poll_index % items.len()];
-                self.arms[i].as_mut().unwrap().query(j)?;
-                self.poll_index += 1;
-            }
-            self.next_arm = now + Duration::from_millis(100);
-        }
-        if let Some(eye) = &mut self.eye
-            && now >= self.next_eye
-        {
-            let result: Result<ep::State> = self.rt.block_on(async {
-                Ok(
-                    tokio::time::timeout(Duration::from_millis(300), eye.get_state(ep::Empty {}))
-                        .await??
-                        .into_inner(),
-                )
-            });
-            match result {
-                Ok(s) => self.state["eyes"] = serde_json::to_value(s)?,
-                Err(e) => {
-                    eprintln!("眼屏状态查询失败：{e}");
-                    self.state["eyes"] = json!({"error": e.to_string()});
-                }
-            }
-            self.next_eye = now + Duration::from_millis(500);
-        }
+        self.poll_eye(now);
         Ok(())
     }
     fn snapshot(&self) -> Value {
@@ -742,6 +1025,9 @@ impl Devices for Hardware {
 }
 impl Drop for Hardware {
     fn drop(&mut self) {
+        if let Some(probe) = self.eye_probe.take() {
+            probe.abort();
+        }
         let _ = self.stop();
     }
 }

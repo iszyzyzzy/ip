@@ -34,6 +34,7 @@ pub enum Op {
     Run(pb::RunRequest),
     Cancel(pb::LeaseRequest),
     Audio(pb::AudioHeader),
+    Speaker(pb::SpeakerRequest),
     Shutdown,
 }
 #[allow(clippy::large_enum_variant)]
@@ -56,6 +57,7 @@ pub struct Hub {
     urgent: Sender<Job>,
     pub state: Arc<RwLock<pb::RobotState>>,
     pub audio: Player,
+    pub network: crate::network::NetworkMonitor,
     stopping: Arc<AtomicBool>,
     worker: Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
 }
@@ -65,6 +67,7 @@ impl Hub {
         simulated: bool,
         rt: tokio::runtime::Handle,
     ) -> anyhow::Result<Self> {
+        let network = crate::network::NetworkMonitor::start(simulated, &rt);
         let mut engine = Engine::new(store, simulated, rt)?;
         let audio = engine.audio.clone();
         let state = engine.state.clone();
@@ -88,6 +91,7 @@ impl Hub {
             urgent,
             state,
             audio,
+            network,
             stopping,
             worker: Arc::new(Mutex::new(Some(worker))),
         })
@@ -113,12 +117,14 @@ impl Hub {
     pub fn snapshot(&self) -> pb::RobotState {
         let mut s = self.state.read().unwrap().clone();
         s.audio = Some(self.audio.status());
+        s.network = Some(self.network.status());
         s
     }
     pub async fn shutdown(&self) {
         let _ = self.request(Op::Shutdown, true).await;
         self.stopping.store(true, Ordering::Relaxed);
         self.audio.stop();
+        self.network.shutdown().await;
         let worker = self.worker.lock().unwrap().take();
         if let Some(w) = worker {
             let _ = tokio::task::spawn_blocking(move || w.join()).await;
@@ -131,25 +137,104 @@ struct ActiveAction {
     start: Instant,
     next: usize,
     relative: bool,
-    curve: pb::MotionCurve,
     previous: pb::Targets,
     segment: Option<ArmSegment>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum ResolvedCurve {
+    ServoNative,
+    SCurve,
+    SCurveStrong,
+    Custom(Vec<pb::CurveKeyframe>),
+}
+
+fn cubic(p0: f64, p1: f64, p2: f64, p3: f64, u: f64) -> f64 {
+    let inv = 1.0 - u;
+    inv * inv * inv * p0
+        + 3.0 * inv * inv * u * p1
+        + 3.0 * inv * u * u * p2
+        + u * u * u * p3
+}
+
+impl ResolvedCurve {
+    fn from_step(step: &pb::ActionStep) -> Self {
+        match pb::MotionCurve::try_from(step.motion_curve) {
+            Ok(pb::MotionCurve::SCurve) => Self::SCurve,
+            Ok(pb::MotionCurve::SCurveStrong) => Self::SCurveStrong,
+            Ok(pb::MotionCurve::Custom) => step
+                .custom_curve
+                .as_ref()
+                .filter(|c| c.keyframes.len() >= 2)
+                .map(|c| Self::Custom(c.keyframes.clone()))
+                .unwrap_or(Self::ServoNative),
+            _ => Self::ServoNative,
+        }
+    }
+
+    fn weight(&self, t: f64) -> f64 {
+        let t = t.clamp(0.0, 1.0);
+        match self {
+            Self::ServoNative => t,
+            Self::SCurve => t * t * (3.0 - 2.0 * t),
+            Self::SCurveStrong => t.powi(4) * (35.0 + t * (-84.0 + t * (70.0 - 20.0 * t))),
+            Self::Custom(keyframes) => {
+                if t <= 0.0 {
+                    return 0.0;
+                }
+                if t >= 1.0 {
+                    return 1.0;
+                }
+                let seg = keyframes
+                    .windows(2)
+                    .find(|w| t <= w[1].t)
+                    .unwrap_or_else(|| &keyframes[keyframes.len() - 2..]);
+                let (a, b) = (&seg[0], &seg[1]);
+                let x0 = a.t;
+                let x1 = a.out_t.clamp(a.t, b.t);
+                let x2 = b.in_t.clamp(a.t, b.t);
+                let x3 = b.t;
+                // 二分 24 步保证时间反求精度优于 1e-7，且避免局部过陡时牛顿法发散。
+                let mut lo = 0.0_f64;
+                let mut hi = 1.0_f64;
+                for _ in 0..24 {
+                    let mid = 0.5 * (lo + hi);
+                    if cubic(x0, x1, x2, x3, mid) < t {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                let u = 0.5 * (lo + hi);
+                cubic(a.v, a.out_v, b.in_v, b.v, u).clamp(0.0, 1.0)
+            }
+        }
+    }
 }
 
 struct ArmSegment {
     at_ms: u32,
     duration: u32,
     next_ms: u32,
+    curve: ResolvedCurve,
     arms: [Option<(pb::ArmTarget, pb::ArmTarget)>; 2],
 }
 
 impl ArmSegment {
-    fn begin(previous: &mut pb::Targets, targets: &pb::Targets, at_ms: u32) -> Option<Self> {
+    fn begin(
+        previous: &mut pb::Targets,
+        targets: &pb::Targets,
+        at_ms: u32,
+        curve: ResolvedCurve,
+    ) -> Option<Self> {
         let mut duration = 0;
         let mut track = |last: &mut Option<pb::ArmTarget>, goal: &Option<pb::ArmTarget>| {
             let goal = goal.as_ref()?;
             let start = last.replace(goal.clone())?;
-            if start.joint_rad == goal.joint_rad || goal.duration_ms <= 40 {
+            if curve == ResolvedCurve::ServoNative
+                || start.joint_rad == goal.joint_rad
+                || goal.duration_ms <= 40
+            {
                 return None;
             }
             duration = goal.duration_ms;
@@ -163,19 +248,15 @@ impl ArmSegment {
             at_ms,
             duration,
             next_ms: 0,
+            curve,
             arms,
         })
     }
 
-    fn sample(&mut self, elapsed: u32, curve: pb::MotionCurve, targets: &mut pb::Targets) {
+    fn sample(&mut self, elapsed: u32, targets: &mut pb::Targets) {
         let end = elapsed.saturating_add(40).min(self.duration);
         let t = f64::from(end) / f64::from(self.duration);
-        let weight = match curve {
-            pb::MotionCurve::SCurveStrong => {
-                t.powi(4) * (35.0 + t * (-84.0 + t * (70.0 - 20.0 * t)))
-            }
-            _ => t * t * (3.0 - 2.0 * t),
-        };
+        let weight = self.curve.weight(t);
         for (pair, target) in self
             .arms
             .iter()
@@ -345,6 +426,7 @@ impl Engine {
                     .unwrap_or_else(|| serde_json::json!({})),
             )),
             audio: None,
+            network: None,
         };
         *self.state.write().unwrap() = s;
     }
@@ -366,16 +448,7 @@ impl Engine {
         if let Some(sound) = self.action_sound.take() {
             sound.cancel();
         }
-        self.finish_motion(revoke);
-    }
-    fn finish_motion(&mut self, revoke: bool) {
-        self.action = None;
-        self.chassis = None;
-        self.stopped = true;
-        self.revision += 1;
-        if revoke {
-            self.lease = None;
-        }
+        self.clear_motion(revoke);
         if let Some(d) = &mut self.devices
             && let Err(e) = d.stop()
         {
@@ -384,8 +457,41 @@ impl Engine {
             self.applied = 0;
         }
     }
+    fn stop_action_drive(&mut self) -> Result<(), Status> {
+        if self.chassis.take().is_some() {
+            let r = self.devices.as_mut().unwrap().stop_chassis();
+            self.io_result(r)?;
+        }
+        Ok(())
+    }
+    fn clear_motion(&mut self, revoke: bool) {
+        self.action = None;
+        self.chassis = None;
+        self.stopped = true;
+        self.revision += 1;
+        if revoke {
+            self.lease = None;
+        }
+    }
+    fn release_control(&mut self) -> Result<(), Status> {
+        if let Some(sound) = self.action_sound.take() {
+            sound.cancel();
+        }
+        self.clear_motion(true);
+        if let Some(devices) = &mut self.devices {
+            let result = devices.release_control();
+            self.io_result(result)?;
+        }
+        Ok(())
+    }
     fn io_result(&mut self, r: anyhow::Result<()>) -> Result<(), Status> {
         if let Err(e) = r {
+            if e.is::<crate::drivers::DeviceOffline>() {
+                if self.action.is_some() {
+                    self.stop_motion(false);
+                }
+                return Err(Status::unavailable(e.to_string()));
+            }
             self.stop_motion(true);
             self.devices = None;
             self.fault = format!("设备控制失败：{e}");
@@ -509,7 +615,7 @@ impl Engine {
                 if self.lease.is_some() {
                     return Err(Status::resource_exhausted("控制权已占用"));
                 }
-                if !(200..=5000).contains(&r.ttl_ms)
+                if !(200..=15000).contains(&r.ttl_ms)
                     || r.owner.trim().is_empty()
                     || r.owner.chars().count() > 128
                 {
@@ -557,7 +663,7 @@ impl Engine {
             }
             Op::Release(r) => {
                 self.lease(&r.token)?;
-                self.stop_motion(true);
+                self.release_control()?;
                 Ok(self.ack())
             }
             Op::Targets(r) => {
@@ -620,19 +726,15 @@ impl Engine {
                 }
                 let action = self.store.action(&r.name)?;
                 let plan = self.compile_action(&action, &self.cfg)?;
-                self.stop_motion(false);
-                if !self.fault.is_empty() {
-                    return Err(Status::unavailable(self.fault.clone()));
+                self.stop_action_drive()?;
+                if let Some(sound) = self.action_sound.take() {
+                    sound.cancel();
                 }
                 self.action = Some(ActiveAction {
                     plan,
                     start: Instant::now(),
                     next: 0,
                     relative: action.definition.is_some(),
-                    curve: match &action.definition {
-                        Some(pb::action::Definition::Sequence(s)) => s.motion_curve(),
-                        _ => pb::MotionCurve::ServoNative,
-                    },
                     previous: Default::default(),
                     segment: None,
                 });
@@ -641,6 +743,17 @@ impl Engine {
             Op::Cancel(r) => {
                 self.lease(&r.token)?;
                 self.stop_motion(false);
+                Ok(self.ack())
+            }
+            Op::Speaker(r) => {
+                if let Some(v) = r.volume { self.audio.set_volume(v)?; }
+                if let Some(name) = r.sound {
+                    if self.latched { return Err(Status::failed_precondition("停止锁定，不能播放音频")); }
+                    if !crate::audio::sound_names()?.contains(&name) {
+                        return Err(Status::not_found("音库中没有这个文件"));
+                    }
+                    self.audio.play_sound(crate::audio::Source::Preset, &name, &self.rt).map_err(|e| match e.downcast::<Status>() { Ok(status) => status, Err(e) => Status::failed_precondition(e.to_string()) })?;
+                }
                 Ok(self.ack())
             }
             Op::Audio(h) => {
@@ -659,7 +772,7 @@ impl Engine {
     fn tick(&mut self) {
         let now = Instant::now();
         if self.lease.is_some() && now >= self.lease_end {
-            self.stop_motion(true);
+            let _ = self.release_control();
         }
         if !self.fault.is_empty() {
             return;
@@ -671,7 +784,7 @@ impl Engine {
                 let local = (elapsed as u32).saturating_sub(segment.at_ms);
                 if local >= segment.next_ms {
                     let mut targets = pb::Targets::default();
-                    segment.sample(local, active.curve, &mut targets);
+                    segment.sample(local, &mut targets);
                     let end = segment.at_ms + segment.duration;
                     let final_sample = segment.next_ms == segment.duration;
                     if final_sample {
@@ -695,9 +808,10 @@ impl Engine {
             {
                 active.next += 1;
                 let relative = active.relative;
+                let step_curve = ResolvedCurve::from_step(&step);
                 let result = match step.event.and_then(|event| event.kind) {
                     Some(pb::sequence_event::Kind::Sound(name)) => {
-                        match self.audio.play_sound(&name, &self.rt) {
+                        match self.audio.play_sound(crate::audio::Source::Action, &name, &self.rt) {
                             Ok(s) => self.action_sound = Some(s),
                             Err(e) => eprintln!("跳过动作语音 {name}：{e}"),
                         }
@@ -709,12 +823,14 @@ impl Engine {
                     }),
                     None => {
                         let mut targets = step.targets.unwrap();
-                        if active.curve != pb::MotionCurve::ServoNative {
-                            active.segment =
-                                ArmSegment::begin(&mut active.previous, &targets, step.at_ms);
-                            if let Some(segment) = &mut active.segment {
-                                segment.sample(0, active.curve, &mut targets);
-                            }
+                        active.segment = ArmSegment::begin(
+                            &mut active.previous,
+                            &targets,
+                            step.at_ms,
+                            step_curve,
+                        );
+                        if let Some(segment) = &mut active.segment {
+                            segment.sample(0, &mut targets);
                         }
                         self.apply(&targets)
                     }
@@ -728,8 +844,10 @@ impl Engine {
                         Instant::now() - Duration::from_millis(step.at_ms as u64);
                 }
             } else if finished {
-                // 自然结束时允许尾音播完，随后取消或释放控制权仍可停止它。
-                self.finish_motion(false);
+                // 位置目标由执行器保持；PDST 或云台失能会打断最后一帧。
+                self.action = None;
+                self.revision += 1;
+                let _ = self.stop_action_drive();
             }
         }
         if let Some(c) = self.chassis {
@@ -742,6 +860,7 @@ impl Engine {
             } else if now >= self.next_chassis {
                 let r = self.devices.as_mut().unwrap().chassis(&c);
                 if self.io_result(r).is_err() {
+                    self.chassis = None;
                     return;
                 }
                 self.next_chassis = now + Duration::from_millis(20);

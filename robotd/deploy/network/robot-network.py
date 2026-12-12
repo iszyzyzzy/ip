@@ -24,7 +24,8 @@ def log(message):
 
 
 def command(*args, check=True):
-    return subprocess.run(args, text=True, capture_output=True, check=check, timeout=40)
+    return subprocess.run(args, text=True, capture_output=True, check=check, timeout=40,
+                          env={**os.environ, 'LC_ALL': 'C'})
 
 
 def atomic_write(path, data):
@@ -65,9 +66,46 @@ def configuration_valid(directory):
         return False
 
 
+def missing_wifi_auth():
+    """仅修补同一 NM 连接丢失的 PSK；路由覆盖文件和其他场馆配置原样保留。"""
+    configs = {}
+    secured = set()
+    for path in NETPLAN.glob('*.yaml'):
+        doc = yaml.safe_load(path.read_text()) or {}
+        aps = doc.get('network', {}).get('wifis', {}).get('wlan0', {}).get('access-points', {})
+        for ssid, ap in (aps or {}).items():
+            ap = ap or {}
+            if ap.get('auth') or ap.get('password') or any(
+                    k.startswith('wifi-security.') for k in
+                    ap.get('networkmanager', {}).get('passthrough', {})):
+                secured.add(ssid)
+            uuid = ap.get('networkmanager', {}).get('uuid')
+            if uuid:
+                configs[(ssid, uuid)] = (path, doc, ap)
+    for path in (STATE / 'netplan').glob('*.yaml'):
+        try:
+            doc = yaml.safe_load(path.read_text()) or {}
+        except (UnicodeError, yaml.YAMLError):
+            continue
+        if not isinstance(doc, dict) or not isinstance(doc.get('network'), dict):
+            continue
+        aps = doc.get('network', {}).get('wifis', {}).get('wlan0', {}).get('access-points', {})
+        for ssid, ap in (aps or {}).items():
+            ap = ap or {}
+            current = configs.get((ssid, ap.get('networkmanager', {}).get('uuid')))
+            if not current or ssid in secured:
+                continue
+            if (ap.get('auth') or {}).get('password'):
+                yield (*current, 'auth', ap['auth'])
+            elif ap.get('password'):
+                yield (*current, 'password', ap['password'])
+
+
 def backup():
     if not configuration_valid(NETPLAN):
         raise RuntimeError('当前 Netplan 无效，未更新恢复基线')
+    if next(missing_wifi_auth(), None):
+        raise RuntimeError('当前 Wi-Fi 认证缺失，保留原恢复基线')
     config = json.loads(CONFIG.read_text())
     if active_uuid('wlan0') != config['client_uuid'] or not has_address('wlan0'):
         raise RuntimeError('客户端 Wi-Fi 尚未连通，未更新恢复基线')
@@ -90,7 +128,15 @@ def backup():
 
 def restore():
     if configuration_valid(NETPLAN):
-        return False
+        repaired = False
+        for path, doc, ap, key, value in missing_wifi_auth():
+            ap[key] = value
+            atomic_write(path, yaml.safe_dump(doc, allow_unicode=True, sort_keys=False).encode())
+            repaired = True
+        if repaired:
+            command('netplan', 'generate')
+            log('已从恢复基线补回 Wi-Fi 认证，保留当前路由配置')
+        return repaired
     baseline = STATE / 'netplan'
     if not configuration_valid(baseline):
         raise RuntimeError('恢复基线无效，停止覆写；仍可使用独立热点配置')
@@ -148,6 +194,17 @@ def tick():
     command('nmcli', 'connection', 'load', str(PROFILE))
     hotspot_active = active_uuid('wlan0') == config['hotspot_uuid']
     offline = RUN / 'offline-since'
+    if config['mode'] == 'venue':
+        if repaired:
+            command('nmcli', 'connection', 'reload')
+        if hotspot_active:
+            command('nmcli', 'connection', 'down', 'uuid', config['hotspot_uuid'])
+        # device disconnect 会禁止设备自动连接；仅恢复该开关，让 NM 选择已保存的网络。
+        if command('nmcli', '-g', 'GENERAL.AUTOCONNECT', 'device', 'show',
+                   'wlan0', check=False).stdout.strip() == 'no':
+            command('nmcli', 'device', 'set', 'wlan0', 'autoconnect', 'yes')
+        offline.unlink(missing_ok=True)
+        return
     if config['mode'] == 'fallback':
         if hotspot_active:
             return
@@ -175,12 +232,12 @@ def tick():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['prepare', 'tick', 'backup', 'mode'])
-    parser.add_argument('mode', nargs='?', choices=['fallback', 'hotspot'])
+    parser.add_argument('mode', nargs='?', choices=['fallback', 'hotspot', 'venue'])
     args = parser.parse_args()
     RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
     if args.action == 'mode':
         if args.mode is None:
-            parser.error('mode 需要指定 fallback 或 hotspot')
+            parser.error('mode 需要指定 fallback、hotspot 或 venue')
         config = json.loads(CONFIG.read_text())
         config['mode'] = args.mode
         atomic_write(CONFIG, (json.dumps(config, indent=2) + '\n').encode())

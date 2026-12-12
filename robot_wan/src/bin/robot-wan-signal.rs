@@ -38,13 +38,14 @@ struct Args {
 #[derive(Clone)]
 struct Peer {
     id: Uuid,
-    sender: mpsc::Sender<Value>,
+    // 发送 None 表示服务端主动踢掉被新连接顶替的旧信令连接。
+    sender: mpsc::Sender<Option<Value>>,
 }
 
 struct Session {
     id: Uuid,
-    robot: Peer,
-    operator: Peer,
+    robot: Option<Peer>,
+    operator: Option<Peer>,
 }
 
 struct Hub {
@@ -78,13 +79,16 @@ impl Hub {
         servers
     }
 
-    fn close_session(&mut self, reason: &str) {
-        if let Some(session) = self.session.take() {
-            let note =
-                json!({"type":"session.closed","sid":session.id.to_string(),"reason":reason});
-            let _ = session.robot.sender.try_send(note.clone());
-            let _ = session.operator.sender.try_send(note);
+    fn close_session(&mut self, reason: &str) -> Option<Value> {
+        let session = self.session.take()?;
+        let note = json!({"type":"session.closed","sid":session.id.to_string(),"reason":reason});
+        if let Some(robot) = session.robot {
+            let _ = robot.sender.try_send(Some(note.clone()));
         }
+        if let Some(operator) = session.operator {
+            let _ = operator.sender.try_send(Some(note.clone()));
+        }
+        Some(note)
     }
 
     fn dispatch(
@@ -102,26 +106,53 @@ impl Hub {
                     ));
                 }
                 if vehicle {
-                    if self.robot.as_ref().is_some_and(|(r, _)| r.id != peer.id) {
-                        return Err(ApiError::new("BUSY", "车辆连接已存在"));
+                    if let Some((old, _)) = &self.robot
+                        && old.id != peer.id
+                    {
+                        // 车端切网重连常早于旧连接心跳超时，直接顶替旧连接避免 BUSY 死锁。
+                        let _ = old.sender.try_send(None);
                     }
                     self.robot = Some((
                         peer.clone(),
                         json!({
                             "audio":msg["capabilities"]["audio"] == true,
-                            "video":msg["capabilities"]["video"] == true
+                            "video":msg["capabilities"]["video"] == true,
+                            "mic":msg["capabilities"]["mic"] == true
                         }),
                     ));
+                    let reported_sid = msg["sid"].as_str().filter(|s| !s.is_empty());
+                    match (&mut self.session, reported_sid) {
+                        (Some(session), Some(sid)) if *sid == session.id.to_string() => {
+                            session.robot = Some(peer.clone());
+                        }
+                        (Some(_), sid) => {
+                            self.close_session("robot_reset");
+                            if let Some(sid) = sid {
+                                let _ = peer.sender.try_send(Some(
+                                    json!({"type":"session.closed","sid":sid,"reason":"closed"}),
+                                ));
+                            }
+                        }
+                        (None, Some(sid)) => {
+                            let _ = peer.sender.try_send(Some(
+                                json!({"type":"session.closed","sid":sid,"reason":"closed"}),
+                            ));
+                        }
+                        (None, None) => {}
+                    }
                     return Ok(Some(
                         json!({"type":"robot.ready","robot_id":self.args.robot_id,"version":1}),
                     ));
                 }
-                let (robot, capabilities) = self
-                    .robot
-                    .as_ref()
-                    .ok_or_else(|| ApiError::new("ROBOT_OFFLINE", "车辆未上线"))?;
-                if self.session.is_some() {
-                    return Err(ApiError::new("BUSY", "车辆已有远程会话"));
+                let Some((robot, capabilities)) = self.robot.clone() else {
+                    return Err(ApiError::new("ROBOT_OFFLINE", "车辆未上线"));
+                };
+                if let Some(existing) = &self.session {
+                    if existing.operator.is_some() {
+                        return Err(ApiError::new("BUSY", "车辆已有远程会话"));
+                    }
+                    // 操作员信令已断开时允许重新建会话替换旧会话，避免无法重入。
+                    self.close_session("replaced");
                 }
                 let id = Uuid::new_v4();
                 let opened = |role| {
@@ -130,13 +161,13 @@ impl Hub {
                 };
                 robot
                     .sender
-                    .try_send(opened("robot"))
+                    .try_send(Some(opened("robot")))
                     .map_err(|_| ApiError::new("ROBOT_OFFLINE", "车辆连接不可用"))?;
                 let response = opened("operator");
                 self.session = Some(Session {
                     id,
-                    robot: robot.clone(),
-                    operator: peer.clone(),
+                    robot: Some(robot),
+                    operator: Some(peer.clone()),
                 });
                 Ok(Some(response))
             }
@@ -148,28 +179,50 @@ impl Hub {
                 let session = self
                     .session
                     .as_ref()
-                    .filter(|s| {
-                        msg["sid"] == s.id.to_string()
-                            && (peer.id == s.robot.id || peer.id == s.operator.id)
-                    })
+                    .filter(|s| msg["sid"] == s.id.to_string())
                     .ok_or_else(|| ApiError::new("NOT_FOUND", "会话不存在"))?;
                 if kind == "session.close" {
-                    self.close_session("closed");
+                    let caller_in_session =
+                        session.robot.as_ref().is_some_and(|r| r.id == peer.id)
+                            || session.operator.as_ref().is_some_and(|o| o.id == peer.id);
+                    let allowed = if vehicle {
+                        caller_in_session
+                            || self.robot.as_ref().is_some_and(|(r, _)| r.id == peer.id)
+                    } else {
+                        true
+                    };
+                    if !allowed {
+                        return Err(ApiError::new("NOT_FOUND", "会话不存在"));
+                    }
+                    if let Some(note) = self.close_session("closed")
+                        && !caller_in_session
+                    {
+                        let _ = peer.sender.try_send(Some(note));
+                    }
                 } else {
+                    let from_session = if vehicle {
+                        session.robot.as_ref().is_some_and(|r| r.id == peer.id)
+                    } else {
+                        session.operator.as_ref().is_some_and(|o| o.id == peer.id)
+                    };
+                    if !from_session {
+                        return Err(ApiError::new("NOT_FOUND", "会话不存在"));
+                    }
                     if (kind == "offer" && vehicle) || (kind == "answer" && !vehicle) {
                         return Err(ApiError::new("INVALID_ARGUMENT", "SDP 发送方向错误"));
                     }
                     let field = if kind == "ice" { "candidate" } else { "sdp" };
                     let target = if vehicle {
-                        &session.operator
+                        session.operator.as_ref()
                     } else {
-                        &session.robot
-                    };
+                        session.robot.as_ref()
+                    }
+                    .ok_or_else(|| ApiError::new("UNAVAILABLE", "对端连接不可用"))?;
                     let mut note = json!({"type":kind,"sid":msg["sid"]});
                     note[field] = msg[field].clone();
                     target
                         .sender
-                        .try_send(note)
+                        .try_send(Some(note))
                         .map_err(|_| ApiError::new("UNAVAILABLE", "对端连接不可用"))?;
                 }
                 Ok(None)
@@ -213,16 +266,19 @@ async fn handle(hub: Shared, mut socket: WebSocket, vehicle: bool) {
         id: Uuid::new_v4(),
         sender,
     };
-    let mut ping = tokio::time::interval(std::time::Duration::from_secs(5));
+    let mut ping = tokio::time::interval(std::time::Duration::from_secs(15));
     let mut last_rx = tokio::time::Instant::now();
     while !*quit.borrow() {
         let outgoing = tokio::select! {
             _ = quit.changed() => break,
             _ = ping.tick() => {
-                if last_rx.elapsed().as_secs() >= 15 { break; }
+                if last_rx.elapsed().as_secs() >= 45 { break; }
                 Some(Message::Ping(Default::default()))
             }
-            note = receive.recv() => note.map(|v| Message::Text(v.to_string().into())),
+            note = receive.recv() => match note {
+                Some(Some(v)) => Some(Message::Text(v.to_string().into())),
+                Some(None) | None => break,
+            },
             frame = socket.recv() => {
                 let Some(Ok(frame)) = frame else { break };
                 last_rx = tokio::time::Instant::now();
@@ -244,7 +300,7 @@ async fn handle(hub: Shared, mut socket: WebSocket, vehicle: bool) {
         };
         if let Some(message) = outgoing
             && !matches!(
-                tokio::time::timeout(std::time::Duration::from_secs(5), socket.send(message)).await,
+                tokio::time::timeout(std::time::Duration::from_secs(10), socket.send(message)).await,
                 Ok(Ok(()))
             )
         {
@@ -255,12 +311,14 @@ async fn handle(hub: Shared, mut socket: WebSocket, vehicle: bool) {
     if hub.robot.as_ref().is_some_and(|(r, _)| r.id == peer.id) {
         hub.robot = None;
     }
-    if hub
-        .session
-        .as_ref()
-        .is_some_and(|s| s.robot.id == peer.id || s.operator.id == peer.id)
-    {
-        hub.close_session("peer_disconnected");
+    // 信令 WebSocket 断开仅置离线标记，保留活动 WebRTC 会话。
+    if let Some(session) = &mut hub.session {
+        if session.robot.as_ref().is_some_and(|r| r.id == peer.id) {
+            session.robot = None;
+        }
+        if session.operator.as_ref().is_some_and(|o| o.id == peer.id) {
+            session.operator = None;
+        }
     }
 }
 

@@ -43,11 +43,12 @@ TX 不接受 ESI 或未知标志。FD 不允许 RTR，BRS 仅能与 FD 同用。
 | 0x04 | TX | 1～3 | can_id u32、length u8、data[length] |
 | 0x05 | STATS | 1～3 | 空 |
 | 0x06 | PING | 0 | 任意 0～78 字节 |
-| 0x10 | MOTOR_POSITION | 电机共享通道，默认 1 | mask u8、gm_position f32、dm_position f32，共 9 字节 |
+| 0x10 | MOTOR_POSITION | 电机共享通道，默认 2 | mask u8、gm_position f32、dm_position f32，共 9 字节 |
 | 0x11 | MOTOR_STATUS | 同上 | 空 |
 | 0x12 | MOTOR_STOP | 同上 | mask u8 |
 | 0x13 | MOTOR_TUNE | 同上 | motor u8、六个 f32，共 25 字节 |
 | 0x14 | MOTOR_ZERO | 同上 | mask u8 |
+| 0x15 | MOTOR_HOME | 同上 | 启动为 motor u8、travel f32、effort f32、min_span f32。装入已测端点为 motor u8、raw_min f32、raw_max f32。查询为 motor u8 |
 | 0x80 | ACK | 原通道 | command_type u8、status u8、可选数据 |
 | 0x81 | RX | 1～3 | can_id u32、timestamp_us u32、length u8、data[length] |
 | 0x82 | TX_RESULT | 1～3 | status u8、timestamp_us u32 |
@@ -102,6 +103,12 @@ MOTOR_POSITION 不需要提前使能命令：GM6020 必须已有新鲜反馈，D
 MOTOR_STOP 清零 GM6020 电流、失能 DM4310。MOTOR_ZERO 要求所选电机已停止且反馈新鲜；只修改 H723 的位置参考，不写电机的硬件零点或 Flash。
 
 MOTOR_TUNE 的 motor=1 为 GM6020、2 为 DM4310。六个 f32 按顺序为 position_kp、velocity_kp、velocity_ki、max_velocity、max_output、max_position；只能在停止或故障状态设置。三个增益范围 0～100，max_velocity 为 (0,30] rad/s，max_output 为 (0,3] A / (0,10] Nm，max_position 为 (0,1000] rad，所有数值必须有限。max_position 是目标绝对值上限，不是机械限位检测。参数保存在 RAM。
+
+MOTOR_HOME 自 H7 v1.3.0 提供，INFO capabilities 的 0x20 位表示支持。仅停止时可启动单轴寻边。travel 是从启动姿态向任一方向允许的最大角度，min_span 是两端之间需要达到的最小跨度，单位均为 rad。effort 是所选轴的限流 A 或限力矩 N·m。校准期间每 100 ms 查询状态，超过 1 秒未收到查询时停止。
+
+查询成功 ACK 的附加数据为 phase、reason、direction、motor_fault 各 u8，随后是 min、max、raw_min、raw_max 各 f32。phase 为 0 空闲、1 寻边、2 回退、3 成功、4 中止。reason 为 0 无、1 停止指令、2 电机故障、3 超时、4 超出搜索行程、5 复碰或跨度不一致、6 超速。direction 为 0 无、1 正向、2 负向。成功时 min/max 是相对机械中点的角度，raw_min/raw_max 是两个端点的原始反馈角度，单位为 rad。
+
+H7 v1.3.2 可用已确认的原始反馈端点设置机械中点。电机必须停止且有新鲜反馈，当前原始角度必须在输入的机械范围内。编码器跨界时允许 raw_max 小于 raw_min，端点按原始编码器的正方向解释。
 
 MOTOR_STATUS 成功 ACK 的 command/status 后为两个 32 字节记录，再附 missed_control_ticks u32，共 68 字节：
 

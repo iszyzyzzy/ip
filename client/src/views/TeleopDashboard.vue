@@ -42,7 +42,7 @@ const title = computed(() => `IP机器人远程操作客户端`)
             {{ wan.errorMessage.value }}
           </span>
           <button
-            v-if="!wan.online.value"
+            v-if="!wan.online.value && !wan.reconnecting.value"
             class="dv-btn dv-btn-sm dv-btn-ok"
             :disabled="wan.busy.value"
             @click="wan.connect()"
@@ -54,7 +54,7 @@ const title = computed(() => `IP机器人远程操作客户端`)
             class="dv-btn dv-btn-sm dv-btn-warn"
             @click="wan.disconnect()"
           >
-            <Unplug :size="13" /> 断开
+            <Unplug :size="13" /> {{ wan.reconnecting.value ? '取消重连' : '断开' }}
           </button>
         </div>
         <dv-decoration-8 :reverse="true" class="deco-wing" :color="['#00d8ff', '#1d6fff']" />

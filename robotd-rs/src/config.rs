@@ -171,7 +171,7 @@ impl Config {
             (100..=1000).contains(&c.feedback_timeout_ms),
             "底盘反馈超时无效"
         );
-        ensure!(self.neck.channel == 1, "当前 H7 固件颈部固定使用 CAN1");
+        ensure!((1..=3).contains(&self.neck.channel), "颈部 CAN 通道需为 1～3");
         for (a, output) in [(&self.neck.yaw, 3.0), (&self.neck.pitch, 10.0)] {
             range(a.min_rad, -12.5, 12.5, "颈部下限")?;
             range(a.max_rad, a.min_rad + 0.001, 12.5, "颈部上限")?;

@@ -21,6 +21,7 @@ service RobotControl {
   rpc ZeroNeck(ZeroRequest) returns (Ack);
   rpc ListActions(Empty) returns (ActionList);
   rpc ListSounds(Empty) returns (SoundList);
+  rpc Speaker(SpeakerRequest) returns (AudioStatus);
   rpc PutAction(ActionUpdate) returns (ActionRecord);
   rpc CapturePreset(PresetCapture) returns (ActionRecord);
   rpc DeleteAction(ActionDelete) returns (Ack);
@@ -33,6 +34,7 @@ service RobotControl {
 }
 message Empty {}
 message SoundList { repeated string names = 1; }
+message SpeakerRequest { optional string sound = 1; optional uint32 volume = 2; }
 message Ack { uint64 revision = 1; }
 message ConfigSnapshot { uint64 revision = 1; google.protobuf.Struct config = 2; }
 message ConfigUpdate { uint64 expected_revision = 1; google.protobuf.Struct config = 2; }
@@ -46,7 +48,7 @@ message ChassisTarget {
   double speed_m_s = 2;
   double yaw_rate_rad_s = 3;
   double steering_rad = 4;
-  uint32 ttl_ms = 5; // 100..1000；到期只停止底盘速度，不能由心跳续期。
+  uint32 ttl_ms = 5; // 100..2000；到期只停止底盘速度，不能由心跳续期。
 }
 message NeckTarget { optional double yaw_rad = 1; optional double pitch_rad = 2; }
 message ArmTarget { repeated double joint_rad = 1; uint32 duration_ms = 2; }
@@ -84,8 +86,27 @@ message RobotState {
   string fault = 10;
   google.protobuf.Struct devices = 11;
   AudioStatus audio = 12;
+  NetworkStatus network = 13;
 }
-message ActionStep { uint32 at_ms = 1; Targets targets = 2; SequenceEvent event = 3; }
+message NetworkStatus {
+  string kind = 1; // "wifi" | "cellular" | "ethernet" | "offline" | "unknown"
+  string interface = 2; // 当前主出网网卡名，如 wlan0、wwan0、eth0
+  bool connected = 3;
+  optional int32 signal_percent = 4; // 0..100 归一化信号强度百分比
+  optional int32 rssi_dbm = 5; // Wi-Fi RSSI 或 4G RSRP/RSSI (dBm)
+  string ssid = 6; // Wi-Fi SSID
+  string operator = 7; // 蜂窝运营商名称
+  string technology = 8; // 频段或制式，如 Wi-Fi 5GHz、LTE、5G
+  uint64 updated_at_ms = 9; // 最近采样时间戳（Unix ms）
+  string error = 10;
+}
+message ActionStep {
+  uint32 at_ms = 1;
+  Targets targets = 2;
+  SequenceEvent event = 3;
+  MotionCurve motion_curve = 4;
+  CustomCurve custom_curve = 5;
+}
 // 时间点发送目标，不做机器人逆运动学；结束、取消或失去租约后停止。
 message Action {
   string name = 1;
@@ -104,16 +125,32 @@ enum MotionCurve {
   SERVO_NATIVE = 0;
   S_CURVE = 1;
   S_CURVE_STRONG = 2;
+  CUSTOM = 3;
+}
+// AE 风格归一化插值关键帧：时间 t、进度 v 及入/出贝塞尔手柄均落在 [0, 1]，避免越出关节限位。
+message CurveKeyframe {
+  double t = 1;
+  double v = 2;
+  double in_t = 3;
+  double in_v = 4;
+  double out_t = 5;
+  double out_v = 6;
+}
+message CustomCurve {
+  repeated CurveKeyframe keyframes = 1;
 }
 message ActionSequence {
   repeated PresetStep steps = 1;
   MotionCurve motion_curve = 2;
+  CustomCurve custom_curve = 3;
 }
 message PresetStep {
   string preset = 1;
   optional uint32 move_ms = 2; // 省略时沿用预设的运动时间。
   uint32 hold_ms = 3; // 运动时间结束后再停留。
   SequenceEvent event = 4; // 与 preset 二选一。事件立即触发，hold_ms 为触发后的等待。
+  optional MotionCurve motion_curve = 5; // 省略时继承序列默认曲线。
+  CustomCurve custom_curve = 6; // motion_curve=CUSTOM 时生效。
 }
 message SequenceEvent {
   oneof kind {
@@ -156,4 +193,5 @@ message AudioStatus {
   double start_latency_ms = 12;
   double device_buffer_ms = 13;
   string error = 14;
+  optional uint32 volume = 15;
 }

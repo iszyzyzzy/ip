@@ -4,9 +4,9 @@
 
 ## 公网信令
 
-在 `GET /v1/signal` 升级 WebSocket，请求头带 `Authorization: Bearer <token>`。公网入口采用 WSS。操作员与车辆使用各自固定的凭据，首版一个信令实例管理一辆车和一个活动远程会话。未授权的握手返回 HTTP 401。`GET /healthz` 返回 `{"ok":true}`。
+公网从 `GET /robot/v1/signal` 升级 WebSocket，请求头带 `Authorization: Bearer <token>`。反代将路径改写为信令进程的 `/v1/signal`，供本机开发直接连接。公网入口采用 WSS。操作员与车辆使用各自固定的凭据，首版一个信令实例管理一辆车和一个活动远程会话。未授权的握手返回 HTTP 401。信令进程的 `GET /healthz` 返回 `{"ok":true}`。
 
-每条消息为 UTF-8 JSON 对象。请求可带 `id`，直接响应回显该字段。与会话相关的转发和关闭通知携带 `sid`。信令任一端 WebSocket 断开便关闭会话，客户端重连后重新打开并协商。
+每条消息为 UTF-8 JSON 对象。请求可带 `id`，直接响应回显该字段。与会话相关的转发和关闭通知携带 `sid`。信令 WebSocket 断开不关闭已建立的 WebRTC 会话。车端断线重连发送 `robot.hello` 时可附带当前 `sid` 并顶替旧连接；操作员断线重连后，可重新发送 `session.open` 替换旧会话，或凭 `sid` 发送 `session.close` 结束旧会话。
 
 | APP 发送 | 字段 | 接收 |
 | --- | --- | --- |
@@ -18,13 +18,13 @@
 
 `candidate` 为 `{"candidate":"candidate:…","sdpMid":"0","sdpMLineIndex":0}`。候选结束时填 JSON `null`。可直接把收集完毕的候选放到 offer SDP。使用增量候选的 APP 先发 offer。首版每个会话协商一次，切网后需要重新协商时关闭旧会话并打开新会话。
 
-`ice_servers` 为 WebRTC ICE server 对象数组。STUN 项含 `urls`，TURN 项额外含 `username` 和 `credential`。每个实例提供一个 TURN URL。测试网络可不配置 ICE 服务，此时先验证主机候选直连。车辆使用独立凭据发送 `{"type":"robot.hello","robot_id":"car-01","version":1,"capabilities":{"audio":true,"video":true}}`，等待 `robot.ready`。
+`ice_servers` 为 WebRTC ICE server 对象数组。STUN 项含 `urls`，TURN 项额外含 `username` 和 `credential`。每个实例提供一个 TURN URL。测试网络可不配置 ICE 服务，此时先验证主机候选直连。车辆使用独立凭据发送 `{"type":"robot.hello","robot_id":"car-01","version":1,"capabilities":{"audio":true,"video":true,"mic":true}}`，等待 `robot.ready`；若车端重连时仍持有活动 WebRTC 会话，可附带 `"sid"` 字段恢复信令绑定。`capabilities` 中 `audio` 表示车载喊话播放，`video` 表示相机视频回传，`mic` 表示车载麦克风音频回传。
 
 信令错误形如 `{"type":"error","id":"s1","error":{"code":"BUSY","message":"车辆已有远程会话"}}`。常见错误有 `ROBOT_OFFLINE`、`BUSY`、`INVALID_ARGUMENT`、`NOT_FOUND`。
 
 ## WebRTC 协商
 
-收到 `session.opened` 后，用其中的 ICE 服务创建 PeerConnection，再创建以下 DataChannel 和媒体轨，然后生成 offer。DataChannel 使用 in-band 协商。首次打开后等待 `state.v1` 发回车端时间标记。
+收到 `session.opened` 后，用其中的 ICE 服务创建 PeerConnection，再创建以下 DataChannel 和媒体轨，然后生成 offer。DataChannel 使用 in-band 协商；下表参数为推荐配置，车端按通道名分发报文，不因单个通道关闭而拆毁整个会话。
 
 | 通道名 | 参数 | 用途 |
 | --- | --- | --- |
@@ -33,7 +33,7 @@
 | `state.v1` | `ordered=false, maxRetransmits=0` | 只有车端发状态快照 |
 | `stop.v1` | `ordered=true`，可靠 | 独立急停请求和应答 |
 
-APP 的麦克风音轨使用 **sendonly**，SDP 须包含 Opus。开始喊话前保持静音。相机视频使用 **recvonly**，SDP 须包含 VP8。若无需某种媒体，可在 offer 中省略该媒体段。`capabilities` 表示车端配置能力，运行时状态见 `state.v1`。
+APP 音轨在全双工模式下使用 **`sendrecv`**（SDP 须包含 Opus）；若仅听取车端环境音可用 `recvonly`，若仅喊话可用 `sendonly`。开始喊话前保持发送端静音，车端未启用 `--mic` 时会自动降级为仅接收喊话。相机视频使用 **recvonly**，SDP 须包含 VP8。若无需某种媒体，可在 offer 中省略该媒体段。`capabilities` 表示车端配置能力，运行时状态见 `state.v1`。
 
 ## 命令与状态
 
@@ -42,12 +42,14 @@ APP 的麦克风音轨使用 **sendonly**，SDP 须包含 Opus。开始喊话前
 | `method` | 主要 `params` | 结果 |
 | --- | --- | --- |
 | `get_state` / `get_config` / `list_actions` | `{}` | `RobotState` / `ConfigSnapshot` / `ActionList` |
-| `acquire` | `tick`、可选 `clear_latch` | `epoch`、`ttl_ms: 1000` |
-| `renew` | `epoch`、`tick` | 同接管结果，建议每 300 ms 显式发送 |
-| `release` | `epoch` | 释放并停止 |
-| `targets` | `epoch`、`tick`、`targets` | 颈部、手臂、单舵机、眼屏或眨眼目标 |
-| `run_action` / `cancel_action` | `epoch`、`tick`，执行时另带 `name` | 接受执行或取消，完成情况看状态 |
-| `zero_neck` | `epoch`、`tick`、`mask` | 设置颈部运行时零位 |
+| `list_sounds` | `{}` | 车端预制语音文件名列表 `{"names":[…]}` |
+| `speaker` | `{"sound":"问候"}` 播放音库中的 WAV，`{"volume":65}` 调车端扬声器音量 | 返回 AudioStatus。音量为 0～100，作用于当前和后续的音频；robotd 重启时恢复为 100 |
+| `acquire` | 可选 `ttl_ms`（默认 5000，范围 200..=15000）、可选 `clear_latch` | `epoch`、`ttl_ms` |
+| `renew` | `epoch` | 同接管结果，建议每 1000~1500 ms 显式发送 |
+| `release` | `epoch` | 释放控制权，底盘驻车，颈部保持 |
+| `targets` | `epoch`、`targets` | 颈部、手臂、单舵机、眼屏或眨眼目标 |
+| `run_action` / `cancel_action` | `epoch`，执行时另带 `name` | 接受执行或取消，完成情况看状态 |
+| `zero_neck` | `epoch`、`mask` | 设置颈部运行时零位 |
 | `update_config` / `update_eyes` | 对应的 `ConfigUpdate` / `EyesUpdate` | 变更后的配置和 revision |
 | `put_action` / `capture_preset` / `delete_action` | 对应的 `ActionUpdate` / `PresetCapture` / `ActionDelete` | 动作记录或确认 |
 | `get_gamepad` / `set_gamepad` | 查询为空，设置带 `chord`、`action` | 树莓派本机蓝牙手柄状态和绑定 |
@@ -55,15 +57,31 @@ APP 的麦克风音轨使用 **sendonly**，SDP 须包含 Opus。开始喊话前
 
 结构体细节见 [robot.proto](../robotd/proto/robot.proto) 和 [现有配置命令](../robot_remote/README.md)。APP 无需处理 robotd 的租约 token。整车配置更新后需要重新接管。离散请求超时后应查询执行状态。
 
-`state.v1` 每约 100 ms 推送一条快照。字段为 `seq`、`tick`、`epoch`、`state`（或后端不可用的 `error`）、`video`、`talk`、`dropped_drive`。APP 只使用最新 `seq`。最近 500 ms 内的车端 `tick` 用于接管、续租和离散运动。断开会话会释放租约，租约自身也会在停止续期后到期。
+`state.v1` 每约 100 ms 推送一条快照。字段为 `seq`、`epoch`、`state`（或后端不可用的 `error`）、`video`、`mic`、`talk`、`dropped_drive`。APP 只使用最新 `seq`。其中 `state.network` 定期回传车端主出网链路信号强度，包含 `kind`（`wifi` / `cellular` / `ethernet` / `offline` / `unknown`）、`interface`、`connected`、`signal_percent`（0..100，未知时省略）、`rssi_dbm`（dBm，未知时省略）、`ssid`、`operator`、`technology`、`updated_at_ms` 与 `error`。WebRTC 会话断开或显式关闭时会释放租约，租约自身也会在停止续期后到期。
 
-取得 `epoch` 后，APP 可按 20 Hz 发 `drive.v1`。下例单位为 m/s、rad 和 rad/s。收到控制权后从正整数 `seq=1` 开始递增，松手立即发零速。车端拒绝旧 epoch、乱序或超过 200 ms 的 tick，并自行计算最长 200 ms 的底盘目标 TTL。
+取得 `epoch` 后，APP 可按 20 Hz 发 `drive.v1`。下例单位为 m/s、rad 和 rad/s。收到控制权后从正整数 `seq=1` 开始递增，松手立即发零速。车端拒绝旧 epoch 或乱序报文，并使用固定 600 ms 的底盘目标 TTL。
 
 ```json
-{"epoch":"<acquire 返回>","seq":1,"tick":483400,"chassis":{"mode":"ACKERMANN","speed_m_s":0.1,"steering_rad":0,"yaw_rate_rad_s":0}}
+{"epoch":"<acquire 返回>","seq":1,"chassis":{"mode":"ACKERMANN","speed_m_s":0.1,"steering_rad":0,"yaw_rate_rad_s":0}}
 ```
 
-喊话开始后开放麦克风，松手发送 `talk.end` 并静音。车端把 Opus 解码为 48 kHz 单声道 PCM16，交给 robotd。现有播放器占用时返回 `AUDIO_BUSY`，已有流不会被抢占。正常松手保留短尾音，急停或会话关闭取消喊话。状态中的 `talk.phase` 可见 `idle`、`accepted`、`completed`、`failed`、`offline`，失败带 `code` 和 `message`。相机状态为 `inactive`、`starting`、`live` 或 `offline`。画面是否冻结由 APP 实际收帧时间判定。
+喊话开始后开放麦克风，松手发送 `talk.end` 并静音。车端把 Opus 解码为 48 kHz 单声道 PCM16，交给 robotd。现有播放器占用时返回 `AUDIO_BUSY`，已有流不会被抢占。正常松手保留短尾音，急停或会话关闭取消喊话；喊话期间允许静音等待或启用静音抑制，直到收到 `talk.end`、急停或会话关闭才结束。状态中的 `talk.phase` 可见 `idle`、`accepted`、`completed`、`failed`、`offline`，失败带 `code` 和 `message`。
+
+配置 `--mic` 后，车端采集 48 kHz 单声道音频并编码为 Opus 实时回传，与喊话通道全双工并行且不做喊话静音截断；建议 APP 侧开启系统或 WebRTC 回声消除（AEC）、佩戴耳机或车端使用带硬件 AEC 的 USB 麦克风，避免近距回声啸叫。相机 `video` 与车端拾音 `mic` 状态均为 `inactive`、`starting`、`live` 或 `offline`。画面是否冻结由 APP 实际收帧时间判定。
+
+## 车载采集与网络
+
+`get_capture` 返回 `size`、`fps`、`mic`。例如 `set_capture` 的参数为
+`{"epoch":"…","size":"1280x720","fps":15,"mic":"mix"}`。设置保存在车端，下次会话建链时生效。
+分辨率可选 640×480、800×600、1280×720、1920×1080；输出帧率可选 10、15、20、30。
+实车 UVC 摄像头以 MJPEG 采集。拾音可选 `configured`（启动参数）、`camera`、`external` 或 `mix`。
+后面三项使用 [车载 ALSA 配置](deploy/95-robot-mics.conf) 中的共享录音设备；
+本机唤醒使用 `VOICE_CAPTURE_DEVICE=robot_external`。
+
+`get_uplink` 返回当前 Wi-Fi 名称、已保存的网络名称和当前连接的优先出口。
+`set_uplink` 接受 `epoch`、`ssid`、`password` 和 `prefer`（`wifi` 或 `cellular`）。
+已有网络留空密码会保留认证；密码不会出现在响应中。切换 Wi-Fi 可能中断当前会话。
+遥控器优先等待现有 WebRTC 链路自行恢复，失效后重新申请会话；手动断开会停止重试。
 
 ## 保存动作序列
 
@@ -73,7 +91,7 @@ APP 的麦克风音轨使用 **sendonly**，SDP 须包含 Opus。开始喊话前
 {"id":12,"method":"put_action","params":{"expected_revision":"0","action":{"name":"挥手","sequence":{"motion_curve":"S_CURVE_STRONG","steps":[{"preset":"2","move_ms":4000},{"preset":"3","move_ms":1600},{"preset":"2","move_ms":1600,"hold_ms":300}]}}}}
 ```
 
-编辑已有序列时，用 `list_actions` 返回的该动作 revision 填写 `expected_revision`。`motion_curve` 可选 `SERVO_NATIVE`（默认，舵机自行到位）、`S_CURVE`（三次缓入缓出）或 `S_CURVE_STRONG`（七次缓入缓出，起步和收尾更慢）。曲线作用于同一手臂的相邻目标。每侧首次到位沿用该步运动时间，眼屏与颈部在步骤开始时更新一次。改变曲线强度保留姿态端点、运动时长和停留时长。
+编辑已有序列时，用 `list_actions` 返回的该动作 revision 填写 `expected_revision`。`motion_curve` 可选 `SERVO_NATIVE`（默认，舵机自行到位）、`S_CURVE`（三次缓入缓出）、`S_CURVE_STRONG`（七次缓入缓出，起步和收尾更慢）或 `CUSTOM`（自定义关键帧曲线）。选择 `CUSTOM` 时须附带 `custom_curve.keyframes`（2~16 个关键帧，每项含 `t`、`v`、`in_t`、`in_v`、`out_t`、`out_v`，起点固定 `(0,0)`、终点固定 `(1,1)`，时间严格递增且进度和手柄纵向均约束在 `[0,1]` 内）。每个 `preset` 步骤还可单独指定 `motion_curve` 与 `custom_curve` 覆盖序列默认曲线；省略则继承序列设置。曲线作用于同一手臂的相邻目标。每侧首次到位沿用该步运动时间，眼屏与颈部在步骤开始时更新一次。改变曲线强度或自定义曲线保留姿态端点、运动时长和停留时长。
 
 序列项可以是运动预设 `preset`，也可以是一次性事件 `event`。事件可选 `eye_expression` 或 `sound`，可带 `hold_ms` 指定触发后多久进入下一项。省略即继续，事件不接收 `move_ms`。要边挥手边说话，可将语音事件放在挥手预设之前：
 
@@ -81,11 +99,11 @@ APP 的麦克风音轨使用 **sendonly**，SDP 须包含 Opus。开始喊话前
 {"name":"招手问候","sequence":{"motion_curve":"S_CURVE","steps":[{"event":{"eye_expression":"HAPPY"}},{"event":{"sound":"问候"}},{"preset":"2"},{"preset":"3"},{"preset":"2"},{"event":{"eye_expression":"NORMAL"}}]}}
 ```
 
-`rpc.v1` 的 `list_sounds` 接受 `{}` 并返回 `{"names":["问候"]}`。文件为车端的 `问候.wav`，支持 PCM16 单声道或双声道。robotd 默认读取 `/var/lib/robot-remote/sounds`，可用服务环境变量 `ROBOTD_SOUNDS_DIR` 指向已有音库。语音与喊话共用播放器，已有声音播放时跳过新的语音事件并写入 robotd 日志。序列自然结束可播放尾音，取消或释放控制权会停止动作语音。
+`rpc.v1` 的 `list_sounds` 接受 `{}` 并返回 `{"names":["问候"]}`。文件为车端的 `问候.wav`，支持 PCM16 单声道或双声道。robotd 默认读取 `/var/lib/robot-remote/sounds`，可用服务环境变量 `ROBOTD_SOUNDS_DIR` 指向已有音库。预制音频、动作音效和喊话独立混音。同一路的新音效替换上一段，喊话期间另外两路降至 25% 音量。序列自然结束可播放尾音，取消或释放控制权会停止动作语音。
 
 ## 启动与切换
 
-项目根目录执行 `cargo build --release --locked --manifest-path robot_wan/Cargo.toml`，两份二进制位于 `robot_wan/target/release/`。Debian 系 Linux 构建需要 `pkg-config`、`libasound2-dev` 和 C 编译工具链。systemd 示例从 `/opt/robot-wan/bin/` 启动。公网可以用反向代理终止 TLS，转发 `/v1/signal` 的 WebSocket 到本机 8765。用 [coturn 示例](deploy/turnserver.conf.example) 配置 TURN 并开放输入端口及 UDP 中继范围。信令进程从 `WAN_ROBOT_TOKEN`、`WAN_OPERATOR_TOKEN`、`WAN_TURN_SECRET` 读取凭据，最后一个与 coturn 的 `static-auth-secret` 相同。生产示例命令：
+项目根目录执行 `cargo build --release --locked --manifest-path robot_wan/Cargo.toml`，两份二进制位于 `robot_wan/target/release/`。Debian 系 Linux 构建需要 `pkg-config`、`libasound2-dev` 和 C 编译工具链。systemd 示例从 `/opt/robot-wan/bin/` 启动。公网反代终止 TLS，并把 `/robot/v1/signal` 的 WebSocket 转发到本机 8765 的 `/v1/signal`。用 [coturn 示例](deploy/turnserver.conf.example) 配置 TURN 并开放输入端口及 UDP 中继范围。信令进程从 `WAN_ROBOT_TOKEN`、`WAN_OPERATOR_TOKEN`、`WAN_TURN_SECRET` 读取凭据，最后一个与 coturn 的 `static-auth-secret` 相同。生产示例命令：
 
 ```sh
 robot-wan-signal --robot-id car-01 \
@@ -93,14 +111,15 @@ robot-wan-signal --robot-id car-01 \
   --turn 'turn:turn.example.com:3478?transport=udp'
 ```
 
-Rust 车端的 TURN 连接使用 UDP，部署网络须允许车端访问 TURN 的 UDP 端口。车端配置相同的 `WAN_ROBOT_TOKEN` 和所需的 `ROBOTD_API_TOKEN`。视频需要带 libvpx 的 FFmpeg，车端账号需要摄像头读取权限。配置好车载相机时使用：
+Rust 车端的 TURN 连接使用 UDP，部署网络须允许车端访问 TURN 的 UDP 端口。车端配置相同的 `WAN_ROBOT_TOKEN` 和所需的 `ROBOTD_API_TOKEN`。视频和音频回传需要带 `libvpx` 与 `libopus` 的 FFmpeg，车端账号需要摄像头与声卡（`video`、`audio` 组）读取权限。配置好车载相机和 USB 麦克风时使用：
 
 ```sh
-robot-link --robot-id car-01 --signal wss://robot.example.com/v1/signal \
-  --camera /dev/v4l/by-id/你的相机-video-index0
+robot-link --robot-id car-01 --signal wss://robot.example.com/robot/v1/signal \
+  --camera /dev/v4l/by-id/你的相机-video-index0 \
+  --mic plughw:CARD=你的麦克风,DEV=0
 ```
 
-车端固定以 640×480、15 fps 采集。从模拟车验证视频时可用 `--camera-format lavfi --camera testsrc=size=640x480:rate=15`。可省略 `--camera` 验证纯控制会话。车端设置中须启用 robotd 的 `audio.enabled` 才能播放喊话。
+车端视频固定以 640×480、15 fps 采集，麦克风固定以 48 kHz 单声道 Opus 采集。从模拟车验证视频和音频回传时可用 `--camera-format lavfi --camera testsrc=size=640x480:rate=15 --mic-format lavfi --mic sine=frequency=440:sample_rate=48000`。可省略 `--camera` 与 `--mic` 验证纯控制会话。车端设置中须启用 robotd 的 `audio.enabled` 才能播放喊话。
 
 上线时安装并修改 [车端 systemd 模板](deploy/robot-link.service) 的信令地址、相机参数和凭据文件。随后执行 `systemctl disable --now robot-remote.service` 并启用 `robot-link.service`。两个服务配置为互斥，避免同时读取蓝牙手柄。旧网页服务文件和资产留作回退，蓝牙手柄绑定沿用运行账号的 `~/.config/robot-remote/gamepad.json`。公网信令另有 [systemd 模板](deploy/robot-wan-signal.service)。
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import OnboardSettings from './OnboardSettings.vue'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { Eye, EyeOff, PlugZap, RefreshCw, Save, Unplug } from 'lucide-vue-next'
 import { useInputController } from '@/lib/input-controller'
@@ -158,6 +159,7 @@ async function saveRobotConfig() {
         </div>
       </div>
     </section>
+    <OnboardSettings />
 
     <!-- 桌面端操控与音频设置 -->
     <section class="dv-card panel-block">
@@ -281,6 +283,7 @@ async function saveRobotConfig() {
         </div>
       </template>
     </section>
+
   </div>
 </template>
 

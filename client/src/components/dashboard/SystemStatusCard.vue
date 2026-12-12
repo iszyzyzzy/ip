@@ -43,7 +43,7 @@ const batteryPondConfig = computed(() => {
 
 const telemetryDelayMs = computed(() => {
   if (!wan.online.value || !wan.lastStateAt.value) return null
-  return now.value - wan.lastStateAt.value
+  return Math.max(0, now.value - wan.lastStateAt.value)
 })
 
 const rows = computed(() => {
@@ -52,13 +52,14 @@ const rows = computed(() => {
   const snap = wan.snapshot.value
   const stats = wan.rtcStats.value
   const net = describeNetwork(s?.network)
+  const outlet = s?.network?.interface === 'usb0' ? '4G' : [net.kindLabel, s?.network?.ssid].filter(Boolean).join(' ')
 
   return [
     {
       label: '网络链路',
       value: wan.online.value
-        ? `${stats.candidateType.toUpperCase()} · ${stats.rttMs != null ? stats.rttMs + ' ms' : '测速中'}`
-        : '离线',
+        ? `${outlet} · ${stats.candidateType === 'relay' ? '中继' : stats.candidateType === 'direct' ? '直连' : '协商中'} · ${stats.rttMs != null ? stats.rttMs + ' ms' : '测速中'}`
+        : wan.reconnecting.value ? '正在重连…' : '离线',
       tone: wan.online.value ? 'ok' : 'dim',
     },
 /*     {

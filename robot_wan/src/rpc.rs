@@ -13,6 +13,7 @@ static DESCRIPTORS: LazyLock<DescriptorPool> =
 #[derive(Clone)]
 pub struct Robot {
     pub client: RobotControlClient<Channel>,
+    endpoint: String,
     token: Option<tonic::metadata::MetadataValue<tonic::metadata::Ascii>>,
 }
 
@@ -23,9 +24,10 @@ impl Robot {
         } else {
             format!("http://{target}")
         };
-        let channel = Channel::from_shared(endpoint)?.connect_lazy();
+        let channel = Channel::from_shared(endpoint.clone())?.connect_lazy();
         Ok(Self {
             client: RobotControlClient::new(channel),
+            endpoint,
             token: token.map(|v| format!("Bearer {v}").parse()).transpose()?,
         })
     }
@@ -44,11 +46,31 @@ impl Robot {
             ($rpc:ident, $input:ident, $output:ident) => {{
                 let mut request = self.request(input::<pb::$input>(stringify!($input), value)?);
                 request.set_timeout(Duration::from_millis(if method == "drive" {
-                    80
+                    300
                 } else {
-                    500
+                    5000
                 }));
-                let response = client.$rpc(request).await?.into_inner();
+                let response = client
+                    .$rpc(request)
+                    .await
+                    .map_err(|status| {
+                        if let Some(cause) = std::error::Error::source(&status) {
+                            let mut detail = format!(
+                                "robot-link → robotd {}，{method}：{}",
+                                self.endpoint,
+                                status.message()
+                            );
+                            let mut next = Some(cause);
+                            while let Some(e) = next {
+                                detail.push_str(&format!("：{e}"));
+                                next = e.source();
+                            }
+                            Status::new(status.code(), detail)
+                        } else {
+                            status
+                        }
+                    })?
+                    .into_inner();
                 output(stringify!($output), &response)
             }};
         }
@@ -59,6 +81,7 @@ impl Robot {
             "update_eyes" => invoke!(update_eyes, EyesUpdate, ConfigSnapshot),
             "list_actions" => invoke!(list_actions, Empty, ActionList),
             "list_sounds" => invoke!(list_sounds, Empty, SoundList),
+            "speaker" => invoke!(speaker, SpeakerRequest, AudioStatus),
             "put_action" => invoke!(put_action, ActionUpdate, ActionRecord),
             "delete_action" => invoke!(delete_action, ActionDelete, Ack),
             "capture_preset" => invoke!(capture_preset, PresetCapture, ActionRecord),
@@ -108,6 +131,95 @@ mod tests {
             assert_eq!(steps[0]["event"]["sound"], "问候");
             assert_eq!(steps[2]["event"]["eye_expression"], "NORMAL");
         }
+        let custom_req = json!({
+            "action": {
+                "name": "CUSTOM_SEQ",
+                "sequence": {
+                    "motion_curve": "CUSTOM",
+                    "custom_curve": {
+                        "keyframes": [
+                            {"t": 0.0, "v": 0.0, "in_t": 0.0, "in_v": 0.0, "out_t": 0.2, "out_v": 0.0},
+                            {"t": 1.0, "v": 1.0, "in_t": 0.8, "in_v": 1.0, "out_t": 1.0, "out_v": 1.0}
+                        ]
+                    },
+                    "steps": [
+                        {"preset": "2"},
+                        {"preset": "3", "motion_curve": "S_CURVE_STRONG"}
+                    ]
+                }
+            }
+        });
+        let update = input::<pb::ActionUpdate>("ActionUpdate", custom_req).unwrap();
+        let action = update.action.unwrap();
+        let revision = store.put(&action, update.expected_revision).unwrap();
+        let record = pb::ActionRecord {
+            action: Some(store.action("CUSTOM_SEQ").unwrap()),
+            revision,
+            deleted: false,
+        };
+        let result = output("ActionRecord", &record).unwrap();
+        assert_eq!(result["action"]["sequence"]["motion_curve"], "CUSTOM");
+        assert_eq!(
+            result["action"]["sequence"]["custom_curve"]["keyframes"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            result["action"]["sequence"]["steps"][1]["motion_curve"],
+            "S_CURVE_STRONG"
+        );
+    }
+
+    #[test]
+    fn robot_state_network_serializes_through_wan_json() {
+        let wifi_state = pb::RobotState {
+            network: Some(pb::NetworkStatus {
+                kind: "wifi".into(),
+                interface: "wlan0".into(),
+                connected: true,
+                signal_percent: Some(78),
+                rssi_dbm: Some(-61),
+                ssid: "Lab107-5G".into(),
+                operator: String::new(),
+                technology: "Wi-Fi 5GHz".into(),
+                updated_at_ms: 1732345678901,
+                error: String::new(),
+            }),
+            ..Default::default()
+        };
+        let json_wifi = output("RobotState", &wifi_state).unwrap();
+        assert_eq!(json_wifi["network"]["kind"], "wifi");
+        assert_eq!(json_wifi["network"]["interface"], "wlan0");
+        assert_eq!(json_wifi["network"]["connected"], true);
+        assert_eq!(json_wifi["network"]["signal_percent"], 78);
+        assert_eq!(json_wifi["network"]["rssi_dbm"], -61);
+        assert_eq!(json_wifi["network"]["ssid"], "Lab107-5G");
+        assert_eq!(json_wifi["network"]["technology"], "Wi-Fi 5GHz");
+        assert_eq!(json_wifi["network"]["updated_at_ms"], "1732345678901");
+
+        let cell_state = pb::RobotState {
+            network: Some(pb::NetworkStatus {
+                kind: "cellular".into(),
+                interface: "wwan0".into(),
+                connected: true,
+                signal_percent: Some(64),
+                rssi_dbm: Some(-92),
+                ssid: String::new(),
+                operator: "CHINA MOBILE".into(),
+                technology: "LTE".into(),
+                updated_at_ms: 1732345679000,
+                error: String::new(),
+            }),
+            ..Default::default()
+        };
+        let json_cell = output("RobotState", &cell_state).unwrap();
+        assert_eq!(json_cell["network"]["kind"], "cellular");
+        assert_eq!(json_cell["network"]["operator"], "CHINA MOBILE");
+        assert_eq!(json_cell["network"]["technology"], "LTE");
+        assert_eq!(json_cell["network"]["signal_percent"], 64);
+        assert_eq!(json_cell["network"]["rssi_dbm"], -92);
     }
 }
 

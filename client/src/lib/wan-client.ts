@@ -98,7 +98,31 @@ const LEASE_METHODS = new Set([
   'run_action',
   'cancel_action',
   'zero_neck',
+  'set_capture',
+  'set_uplink',
 ])
+
+const reconnecting = ref(false)
+let keepSession = false
+let retryTimer = 0
+let pathTimer = 0
+let retryDelay = 1000
+let resumeControl = false
+
+function lostPath(reason: string) {
+  const sid = activeSid.value
+  if (sid && signalOnline.value) void sendSignal({ type: 'session.close', sid }).catch(() => {})
+  if (!reconnecting.value) resumeControl = !!epoch.value
+  teardownRtc(reason)
+  if (!keepSession || retryTimer) return
+  reconnecting.value = true
+  statusMessage.value = '切换链路，正在重连…'
+  retryTimer = window.setTimeout(() => {
+    retryTimer = 0
+    if (keepSession) void connect(true)
+  }, retryDelay)
+  retryDelay = Math.min(retryDelay * 2, 8000)
+}
 
 let bridgeBound = false
 function ensureSignalBridge() {
@@ -134,7 +158,7 @@ function ensureSignalBridge() {
       }
     } else if (type === 'session.closed') {
       const reason = msg.reason || '远程会话已结束'
-      teardownRtc(`会话已关闭（${reason}）`)
+      lostPath(`会话已关闭（${reason}）`)
     }
   })
 }
@@ -195,6 +219,7 @@ function clearLeaseState() {
 }
 
 function teardownRtc(reason = '已断开连接') {
+  clearTimeout(pathTimer)
   ++talkGeneration
   talkHolds.clear()
   sessionGen++
@@ -274,7 +299,7 @@ function startStatsPolling(gen: number) {
       let videoWidth: number | null = null
       let videoHeight: number | null = null
       let bitrateKbps: number | null = null
-      let localCandId = ''
+      let localCandId = '', remoteCandId = ''
 
       report.forEach((stat: any) => {
         if (stat.type === 'candidate-pair' && stat.state === 'succeeded' && stat.nominated) {
@@ -282,6 +307,7 @@ function startStatsPolling(gen: number) {
             rttMs = Math.round(stat.currentRoundTripTime * 1000)
           }
           localCandId = stat.localCandidateId || ''
+          remoteCandId = stat.remoteCandidateId || ''
         }
         if (stat.type === 'inbound-rtp' && stat.kind === 'video') {
           if (typeof stat.framesPerSecond === 'number') {
@@ -306,7 +332,8 @@ function startStatsPolling(gen: number) {
 
       if (localCandId) {
         const cand = report.get(localCandId) as any
-        if (cand?.candidateType) candidateType = cand.candidateType
+        const remote = report.get(remoteCandId) as any
+        if (cand && remote) candidateType = [cand.candidateType, remote.candidateType].includes('relay') ? 'relay' : 'direct'
       }
       rtcStats.value = { rttMs, candidateType, videoFps, videoWidth, videoHeight, bitrateKbps }
       const snap = snapshot.value
@@ -403,8 +430,9 @@ async function refreshRobots() {
   return robots.value
 }
 
-async function connect() {
+async function connect(retry = false) {
   if (busy.value) return
+  if (!retry) { clearTimeout(retryTimer); retryTimer = 0; reconnecting.value = false; resumeControl = true }
   busy.value = true
   errorMessage.value = ''
   try {
@@ -439,6 +467,7 @@ async function connect() {
       mic: !!opened.capabilities?.mic,
     }
 
+    if (retry) pathTimer = window.setTimeout(() => { if (gen === sessionGen) lostPath('协商超时') }, 20000)
     phase.value = 'negotiating'
     statusMessage.value = '正在建立 WebRTC 通道…'
     const peer = new RTCPeerConnection({ iceServers: opened.ice_servers ?? [] })
@@ -462,11 +491,14 @@ async function connect() {
     rpcChannel.onopen = async () => {
       if (gen !== sessionGen) return
       await refreshMetadata()
-      if (gen === sessionGen) {
+      if (gen === sessionGen && (!retry || resumeControl)) {
         await acquire(true)
       }
     }
     rpcChannel.onmessage = e => handleChannelMessage(e.data)
+    rpcChannel.onclose = () => {
+      if (gen === sessionGen && keepSession) lostPath('遥控通道已断开')
+    }
     stopChannel.onmessage = e => handleChannelMessage(e.data)
 
     stateChannel.onmessage = e => {
@@ -525,11 +557,18 @@ async function connect() {
     peer.onconnectionstatechange = () => {
       if (gen !== sessionGen) return
       if (peer.connectionState === 'connected') {
+        clearTimeout(pathTimer)
+        keepSession = true
+        reconnecting.value = false
+        retryDelay = 1000
         phase.value = 'connected'
         statusMessage.value = `已连接 ${clientConfig.robot_id}`
         startStatsPolling(gen)
+      } else if (peer.connectionState === 'disconnected') {
+        clearTimeout(pathTimer)
+        pathTimer = window.setTimeout(() => { if (gen === sessionGen) lostPath('链路已中断') }, 4000)
       } else if (peer.connectionState === 'failed' || peer.connectionState === 'closed') {
-        teardownRtc('WebRTC 连接已断开')
+        lostPath('WebRTC 连接已断开')
       }
     }
 
@@ -551,7 +590,8 @@ async function connect() {
     }
   } catch (err) {
     const text = (err as Error).message || String(err)
-    teardownRtc('连接失败')
+    if (retry && keepSession) lostPath('等待车辆重新上线')
+    else teardownRtc('连接失败')
     phase.value = 'error'
     errorMessage.value = text
   } finally {
@@ -560,6 +600,10 @@ async function connect() {
 }
 
 async function disconnect() {
+  keepSession = false
+  reconnecting.value = false
+  clearTimeout(retryTimer); retryTimer = 0
+  clearTimeout(pathTimer)
   const sid = activeSid.value
   if (epoch.value) {
     await release().catch(() => {})
@@ -706,6 +750,7 @@ async function endTalk() {
 export function useWanClient() {
   return {
     phase: readonly(phase),
+    reconnecting: readonly(reconnecting),
     signalOnline: readonly(signalOnline),
     statusMessage: readonly(statusMessage),
     errorMessage,

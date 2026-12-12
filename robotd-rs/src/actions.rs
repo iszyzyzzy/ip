@@ -49,16 +49,31 @@ pub fn compile(
             .context("动作总时长超限")?;
         Ok(())
     };
-    let pose = |preset: &pb::ActionPreset, ms| -> Result<_> {
+    let pose = |preset: &pb::ActionPreset,
+                ms,
+                curve: pb::MotionCurve,
+                custom: Option<pb::CustomCurve>|
+     -> Result<_> {
         Ok(pb::ActionStep {
             targets: Some(preset_step(preset, ms)?),
+            motion_curve: curve as i32,
+            custom_curve: if curve == pb::MotionCurve::Custom {
+                custom
+            } else {
+                None
+            },
             ..Default::default()
         })
     };
     match definition {
-        Definition::Preset(preset) => append(pose(preset, preset.move_ms)?, preset.move_ms, 0)?,
+        Definition::Preset(preset) => append(
+            pose(preset, preset.move_ms, pb::MotionCurve::ServoNative, None)?,
+            preset.move_ms,
+            0,
+        )?,
         Definition::Sequence(sequence) => {
-            pb::MotionCurve::try_from(sequence.motion_curve).context("未知的手臂运动曲线")?;
+            let seq_curve =
+                validation::motion_curve(sequence.motion_curve, sequence.custom_curve.as_ref())?;
             ensure!(
                 (1..=1000).contains(&sequence.steps.len()),
                 "序列步数须在 1～1000 内"
@@ -66,8 +81,11 @@ pub fn compile(
             for step in &sequence.steps {
                 if let Some(event) = &step.event {
                     ensure!(
-                        step.preset.is_empty() && step.move_ms.is_none(),
-                        "事件不能同时指定预设或运动时间"
+                        step.preset.is_empty()
+                            && step.move_ms.is_none()
+                            && step.motion_curve.is_none()
+                            && step.custom_curve.as_ref().is_none_or(|c| c.keyframes.is_empty()),
+                        "事件不能同时指定预设、运动时间或曲线"
                     );
                     append(
                         pb::ActionStep {
@@ -85,8 +103,21 @@ pub fn compile(
                 let Some(Definition::Preset(preset)) = entry.definition else {
                     anyhow::bail!("{} 不是动作预设", step.preset);
                 };
+                let (step_curve, step_custom) = match step.motion_curve {
+                    Some(raw) => (
+                        validation::motion_curve(raw, step.custom_curve.as_ref())?,
+                        step.custom_curve.clone(),
+                    ),
+                    None => {
+                        ensure!(
+                            step.custom_curve.as_ref().is_none_or(|c| c.keyframes.is_empty()),
+                            "指定 custom_curve 时须设置 motion_curve=CUSTOM"
+                        );
+                        (seq_curve, sequence.custom_curve.clone())
+                    }
+                };
                 let ms = step.move_ms.unwrap_or(preset.move_ms);
-                append(pose(&preset, ms)?, ms, step.hold_ms)?;
+                append(pose(&preset, ms, step_curve, step_custom)?, ms, step.hold_ms)?;
             }
         }
     }

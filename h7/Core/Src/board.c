@@ -52,7 +52,12 @@ void board_init(void)
     /* USB 不使用 DMA；所有缓冲区由 CPU 访问，可以直接启用 D-cache。 */
     SCB_EnableDCache();
     __HAL_RCC_GPIOB_CLK_ENABLE();
+    __HAL_RCC_GPIOC_CLK_ENABLE();
     __HAL_RCC_GPIOD_CLK_ENABLE();
+    /* XT30 的 CAN1、CAN2 电源分别由 PC14、PC13 使能；预置电平以免切换时关断。 */
+    GPIOC->BSRR=GPIO_PIN_14|GPIO_PIN_13;
+    GPIO_InitTypeDef power={.Pin=GPIO_PIN_14|GPIO_PIN_13,.Mode=GPIO_MODE_OUTPUT_PP};
+    HAL_GPIO_Init(GPIOC,&power);
     __HAL_RCC_FDCAN_CLK_ENABLE();
     RCC_PeriphCLKInitTypeDef periph={0};
     periph.PeriphClockSelection=RCC_PERIPHCLK_FDCAN;

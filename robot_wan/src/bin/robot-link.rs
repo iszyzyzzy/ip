@@ -1,7 +1,6 @@
 #[path = "robot_link/voice_channel.rs"]
 mod voice_channel;
 use std::{
-    collections::HashSet,
     sync::{Arc, Mutex, atomic::Ordering},
     time::Duration,
 };
@@ -60,6 +59,10 @@ struct Args {
     camera: Option<String>,
     #[arg(long, default_value = "v4l2", value_parser = ["v4l2", "lavfi"])]
     camera_format: String,
+    #[arg(long)]
+    mic: Option<String>,
+    #[arg(long, default_value = "alsa", value_parser = ["alsa", "lavfi"])]
+    mic_format: String,
     #[arg(long, default_value = "ffmpeg")]
     ffmpeg: String,
 }
@@ -74,6 +77,7 @@ struct Session {
     tasks: Vec<JoinHandle<()>>,
     microphone: Arc<Mutex<Option<JoinHandle<()>>>>,
     camera_negotiated: watch::Sender<bool>,
+    mic_negotiated: watch::Sender<bool>,
 }
 
 fn answer(id: &Value, result: Result<Value, ApiError>) -> String {
@@ -118,6 +122,7 @@ async fn push_state(
     control: Arc<Control>,
     channel: Arc<RTCDataChannel>,
     video: watch::Receiver<&'static str>,
+    mic: watch::Receiver<&'static str>,
     talk: watch::Receiver<Value>,
 ) {
     let mut seq = 0;
@@ -134,10 +139,10 @@ async fn push_state(
             continue;
         }
         let state = control.robot.call("get_state", json!({})).await;
-        let (tick, epoch, dropped) = control.snapshot();
+        let (epoch, dropped) = control.snapshot();
         seq += 1;
-        let mut message = json!({"seq":seq,"tick":tick,"epoch":epoch,"dropped_drive":dropped,
-            "video":*video.borrow(),"talk":talk.borrow().clone()});
+        let mut message = json!({"seq":seq,"epoch":epoch,"dropped_drive":dropped,
+            "video":*video.borrow(),"mic":*mic.borrow(),"talk":talk.borrow().clone()});
         match state {
             Ok(state) => message["state"] = state,
             Err(error) => message["error"] = json!(ApiError::from(error)),
@@ -215,6 +220,7 @@ impl Session {
                 ..Default::default()
             })
             .await?;
+        let capture = media::CaptureSettings::load()?;
         let control = Control::new(robot);
         let drive_rx = control.drive.subscribe();
         let drive_control = control.clone();
@@ -224,6 +230,7 @@ impl Session {
         let talk_state = talk.status.subscribe();
         let talk = Arc::new(AsyncMutex::new(talk));
         let (video_state, video_rx) = watch::channel("inactive");
+        let (mic_state, mic_rx) = watch::channel("inactive");
         let (rpc, rpc_rx) = mpsc::channel(16);
         let (stop, stop_rx) = mpsc::channel(1);
         let mut tasks = vec![
@@ -254,7 +261,58 @@ impl Session {
             Box::pin(async {})
         }));
         let (connected, mut connect_rx) = watch::channel(false);
+        let mut mic_connect_rx = connected.subscribe();
         let (camera_negotiated, mut negotiated_rx) = watch::channel(false);
+        let (mic_negotiated, mut mic_negotiated_rx) = watch::channel(false);
+        if let Some(source) = &args.mic {
+            let track = Arc::new(TrackLocalStaticSample::new(
+                RTCRtpCodecCapability {
+                    mime_type: "audio/opus".into(),
+                    clock_rate: 48_000,
+                    channels: 2,
+                    sdp_fmtp_line: "minptime=10;useinbandfec=1".into(),
+                    ..Default::default()
+                },
+                "mic".into(),
+                "robot".into(),
+            ));
+            let transceiver = pc
+                .add_transceiver_from_track(
+                    track.clone(),
+                    Some(RTCRtpTransceiverInit {
+                        // Sendrecv 同时兼容全双工和仅听取车端音频，旧 APP 的 sendonly 会另建 Recvonly。
+                        direction: RTCRtpTransceiverDirection::Sendrecv,
+                        send_encodings: vec![],
+                    }),
+                )
+                .await?;
+            let sender = transceiver.sender().await;
+            tasks.push(tokio::spawn(async move {
+                while sender.read_rtcp().await.is_ok() {}
+            }));
+            let (packets, rx) = mpsc::channel(16);
+            let source = if args.mic_format == "alsa" {
+                match capture.mic.as_str() { "external" => "robot_external", "camera" => "robot_camera", "mix" => "robot_mixed", _ => source.as_str() }.to_owned()
+            } else { source.clone() };
+            let args = args.clone();
+            tasks.push(tokio::spawn(async move {
+                if mic_negotiated_rx.wait_for(|v| *v).await.is_err()
+                    || mic_connect_rx.wait_for(|v| *v).await.is_err()
+                {
+                    return;
+                }
+                mic_state.send_replace("starting");
+                media::mic(
+                    &args.ffmpeg,
+                    &args.mic_format,
+                    &source,
+                    packets,
+                    mic_state,
+                )
+                .await;
+            }));
+            tasks.push(tokio::spawn(media::send_audio(track, rx)));
+        }
         if let Some(source) = &args.camera {
             let track = Arc::new(TrackLocalStaticSample::new(
                 RTCRtpCodecCapability {
@@ -278,6 +336,7 @@ impl Session {
             tasks.push(tokio::spawn(async move {
                 while sender.read_rtcp().await.is_ok() {}
             }));
+            let fps = capture.fps;
             let (frames, rx) = watch::channel(Bytes::new());
             let source = source.clone();
             let args = args.clone();
@@ -292,14 +351,14 @@ impl Session {
                     &args.ffmpeg,
                     &args.camera_format,
                     &source,
+                    capture,
                     frames,
                     video_state,
                 )
                 .await;
             }));
-            tasks.push(tokio::spawn(media::send_video(track.clone(), rx)));
+            tasks.push(tokio::spawn(media::send_video(track.clone(), rx, fps)));
         }
-        let accepted = Arc::new(Mutex::new(HashSet::new()));
         let close_sid = sid.clone();
         let close_tx = ended.clone();
         pc.on_peer_connection_state_change(Box::new(move |state| {
@@ -318,40 +377,26 @@ impl Session {
             })
         }));
         let ctrl = control.clone();
-        let channel_sid = sid.clone();
         pc.on_data_channel(Box::new(move |channel| {
             let control = ctrl.clone();
-            let accepted = accepted.clone();
             let rpc = rpc.clone();
             let stop = stop.clone();
             let video = video_rx.clone();
+            let mic = mic_rx.clone();
             let talk = talk_state.clone();
-            let tx = ended.clone();
-            let sid = channel_sid.clone();
             Box::pin(async move {
                 let label = channel.label();
                 if label == "voice.v1" {
                     voice_channel::attach(channel, control.robot.clone()).await;
                     return;
                 }
-                let ordered = matches!(label, "rpc.v1" | "stop.v1");
-                let valid = (ordered || matches!(label, "state.v1" | "drive.v1"))
-                    && channel.ordered() == ordered
-                    && channel.max_retransmits() == if ordered { None } else { Some(0) }
-                    && channel.max_packet_lifetime().is_none()
-                    && accepted.lock().unwrap().insert(label.to_owned());
-                if !valid {
-                    let _ = channel.close().await;
-                    return;
-                }
                 if label == "state.v1" {
-                    tokio::spawn(push_state(control, channel, video, talk));
+                    tokio::spawn(push_state(control, channel, video, mic, talk));
                     return;
                 }
-                channel.on_close(Box::new(move || {
-                    let _ = tx.try_send(sid.clone());
-                    Box::pin(async {})
-                }));
+                if !matches!(label, "drive.v1" | "stop.v1" | "rpc.v1") {
+                    return;
+                }
                 let weak = Arc::downgrade(&channel);
                 channel.on_message(Box::new(move |message| {
                     let weak = weak.clone();
@@ -400,6 +445,7 @@ impl Session {
             talk,
             microphone,
             camera_negotiated,
+            mic_negotiated,
         })
     }
 
@@ -429,6 +475,11 @@ impl Session {
                 .iter()
                 .any(|t| t.kind() == RTPCodecType::Video && t.current_direction().has_send()),
         );
+        self.mic_negotiated.send_replace(
+            transceivers
+                .iter()
+                .any(|t| t.kind() == RTPCodecType::Audio && t.current_direction().has_send()),
+        );
         complete.recv().await;
         let response = self.pc.local_description().await.context("尚无 answer")?;
         Ok(json!({"type":"answer","sid":self.sid,"sdp":response.sdp}))
@@ -452,26 +503,31 @@ impl Session {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn connection(
     args: &Args,
     token: &str,
     robot: Robot,
     gamepad: Arc<Gamepad>,
+    session: &mut Option<Session>,
+    ended: &mpsc::Sender<String>,
+    closed: &mut mpsc::Receiver<String>,
     quit: &mut watch::Receiver<bool>,
 ) -> Result<()> {
     let mut req = args.signal.as_str().into_client_request()?;
     req.headers_mut()
         .insert("authorization", format!("Bearer {token}").parse()?);
-    let (mut ws, _) = tokio::time::timeout(Duration::from_secs(8), connect_async(req)).await??;
-    ws.send(Message::Text(
-        json!({"type":"robot.hello","robot_id":args.robot_id,"version":1,
-        "capabilities":{"audio":true,"video":args.camera.is_some()}})
-        .to_string()
-        .into(),
-    ))
-    .await?;
-    let (ended, mut closed) = mpsc::channel::<String>(8);
-    let mut session: Option<Session> = None;
+    let (mut ws, _) = tokio::time::timeout(Duration::from_secs(15), connect_async(req)).await??;
+    let mut hello = json!({
+        "type": "robot.hello",
+        "robot_id": args.robot_id,
+        "version": 1,
+        "capabilities": {"audio": true, "video": args.camera.is_some(), "mic": args.mic.is_some()}
+    });
+    if let Some(active) = session.as_ref() {
+        hello["sid"] = json!(active.sid);
+    }
+    ws.send(Message::Text(hello.to_string().into())).await?;
     let result = async {
         loop {
             let msg = tokio::select! {
@@ -483,7 +539,7 @@ async fn connection(
                     }
                     continue;
                 },
-                frame = tokio::time::timeout(Duration::from_secs(16), ws.next()) => {
+                frame = tokio::time::timeout(Duration::from_secs(45), ws.next()) => {
                     match frame? {
                         Some(Ok(Message::Text(text))) => serde_json::from_str::<Value>(&text)?,
                         Some(Ok(Message::Ping(_))) => { ws.flush().await?; continue; },
@@ -498,7 +554,7 @@ async fn connection(
                 Some("robot.ready") => eprintln!("车辆 {} 已上线", args.robot_id),
                 Some("session.opened") => {
                     if let Some(old) = session.take() { old.close().await; }
-                    session = Some(Session::new(sid.into(), &msg["ice_servers"], robot.clone(),
+                    *session = Some(Session::new(sid.into(), &msg["ice_servers"], robot.clone(),
                         args, ended.clone(), gamepad.clone()).await?);
                 }
                 Some("session.closed") if session.as_ref().is_some_and(|s| s.sid == sid) => {
@@ -508,7 +564,7 @@ async fn connection(
                     let s = session.as_ref().unwrap();
                     if kind == "offer" {
                         let sdp = msg["sdp"].as_str().context("缺少 offer SDP")?;
-                        let response = tokio::time::timeout(Duration::from_secs(20), s.negotiate(sdp)).await??;
+                        let response = tokio::time::timeout(Duration::from_secs(30), s.negotiate(sdp)).await??;
                         ws.send(Message::Text(response.to_string().into())).await?;
                     } else {
                         let data = &msg["candidate"];
@@ -523,9 +579,7 @@ async fn connection(
         }
         Ok(())
     }.await;
-    if let Some(session) = session {
-        session.close().await;
-    }
+    // 信令断线不拆毁正在通信的 WebRTC 会话，交由主循环继续保活并在重连时恢复。
     let _ = tokio::time::timeout(Duration::from_millis(500), ws.close(None)).await;
     result
 }
@@ -545,15 +599,41 @@ async fn main() -> Result<()> {
         shutdown().await;
         stop.send_replace(true);
     });
+    let (ended, mut closed) = mpsc::channel::<String>(8);
+    let mut session: Option<Session> = None;
     while !*quit.borrow() {
-        if let Err(error) =
-            connection(&args, &token, robot.clone(), gamepad.clone(), &mut quit).await
+        if let Err(error) = connection(
+            &args,
+            &token,
+            robot.clone(),
+            gamepad.clone(),
+            &mut session,
+            &ended,
+            &mut closed,
+            &mut quit,
+        )
+        .await
         {
             eprintln!("信令断开：{error:#}");
         }
         if !*quit.borrow() {
-            tokio::select! { _ = quit.changed() => {}, _ = tokio::time::sleep(Duration::from_secs(2)) => {} }
+            let retry = tokio::time::sleep(Duration::from_secs(2));
+            tokio::pin!(retry);
+            loop {
+                tokio::select! {
+                    _ = quit.changed() => break,
+                    _ = &mut retry => break,
+                    Some(sid) = closed.recv() => {
+                        if session.as_ref().is_some_and(|s| s.sid == sid) {
+                            session.take().unwrap().close().await;
+                        }
+                    }
+                }
+            }
         }
+    }
+    if let Some(session) = session.take() {
+        session.close().await;
     }
     pad_task.abort();
     Ok(())

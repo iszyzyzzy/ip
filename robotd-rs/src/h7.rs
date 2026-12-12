@@ -7,6 +7,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[derive(Debug)]
+pub struct AckTimeout;
+impl std::fmt::Display for AckTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("H7 串口命令未应答")
+    }
+}
+impl std::error::Error for AckTimeout {}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Packet {
     pub kind: u8,
@@ -166,10 +175,13 @@ impl Bridge {
             {
                 return Ok(self.inbox.remove(i).unwrap());
             }
-            ensure!(
-                Instant::now() < end,
-                "H7 响应超时，未重发：type={kind:#x}, seq={seq}"
-            );
+            if Instant::now() >= end {
+                let msg = format!("H7 响应超时，未重发：type={kind:#x}, seq={seq}");
+                if kind == 0x80 {
+                    return Err(anyhow::Error::new(AckTimeout).context(msg));
+                }
+                bail!(msg);
+            }
             self.poll()?;
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -218,16 +230,32 @@ impl Bridge {
         );
         Ok(())
     }
-    pub fn motor_stop(&mut self, mask: u8) -> Result<()> {
-        self.request(0x12, 1, vec![mask])?;
+    pub fn motor_stop(&mut self, channel: u8, mask: u8) -> Result<()> {
+        self.request(0x12, channel, vec![mask])?;
         Ok(())
     }
-    pub fn motor_zero(&mut self, mask: u8) -> Result<()> {
-        self.motor_stop(mask)?;
-        self.request(0x14, 1, vec![mask])?;
+    pub fn motor_zero(&mut self, channel: u8, mask: u8) -> Result<()> {
+        self.motor_stop(channel, mask)?;
+        self.request(0x14, channel, vec![mask])?;
         Ok(())
     }
-    pub fn motor_tune(&mut self, motor: u8, t: &crate::config::Tuning) -> Result<()> {
+    pub fn restore_encoder_range(&mut self, channel: u8, motor: u8, counts: [u16; 2]) -> Result<()> {
+        let mut p = vec![motor];
+        ensure!(counts[0] != counts[1], "机械端点重合");
+        for count in counts {
+            let angle = match motor {
+                1 if count < 8192 => f64::from(count) * std::f64::consts::TAU / 8192.0,
+                2 => f64::from(count) * 25.0 / 65535.0 - 12.5,
+                _ => anyhow::bail!("无效的电机或编码器计数"),
+            };
+            p.extend((angle as f32).to_le_bytes());
+        }
+        self.request(0x15, channel, p)?;
+        let (_, status) = self.request(0x15, channel, vec![motor])?;
+        ensure!(status.len() == 20 && status[0] == 3, "机械中点未恢复");
+        Ok(())
+    }
+    pub fn motor_tune(&mut self, channel: u8, motor: u8, t: &crate::config::Tuning) -> Result<()> {
         let mut p = vec![motor];
         for x in [
             t.position_kp,
@@ -239,14 +267,14 @@ impl Bridge {
         ] {
             p.extend((x as f32).to_le_bytes());
         }
-        self.request(0x13, 1, p)?;
+        self.request(0x13, channel, p)?;
         Ok(())
     }
-    pub fn motor_position(&mut self, gm: Option<f64>, dm: Option<f64>) -> Result<()> {
+    pub fn motor_position(&mut self, channel: u8, gm: Option<f64>, dm: Option<f64>) -> Result<()> {
         let mut p = vec![u8::from(gm.is_some()) | (u8::from(dm.is_some()) << 1)];
         p.extend((gm.unwrap_or(0.0) as f32).to_le_bytes());
         p.extend((dm.unwrap_or(0.0) as f32).to_le_bytes());
-        self.request(0x10, 1, p)?;
+        self.request(0x10, channel, p)?;
         Ok(())
     }
 }

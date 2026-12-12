@@ -212,7 +212,14 @@ def create_app(models):
             async with lock:
                 await answer_turn(text, "xfyun", {}, None, next(turns))
 
-        task = asyncio.create_task(wake.listen(keyword, lock.locked, transcribe, respond))
+        async def acknowledge():
+            t = np.arange(3840) / 16000
+            # 短促上行双音，头尾渐变避免扬声器爆音。
+            wave = np.sin(2 * np.pi * (540 * t + 700 * t * t)) * np.sin(np.pi * t / 0.24) ** 2
+            async with playback(None, None, {}, 16000) as send_pcm:
+                await send_pcm((wave * 7000).astype("<i2").tobytes())
+
+        task = asyncio.create_task(wake.listen(keyword, lock.locked, transcribe, respond, acknowledge))
         try:
             yield
         finally:

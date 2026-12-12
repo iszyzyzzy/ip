@@ -25,6 +25,58 @@ VALID = b'''network:
 '''
 
 
+class WifiAuthRecoveryTest(unittest.TestCase):
+    def test_venue_restores_device_autoconnect_without_forcing_a_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / 'config'
+            config.write_text(json.dumps({'mode': 'venue', 'hotspot_uuid': 'ap'}))
+            with patch.object(network, 'CONFIG', config), patch.object(network, 'RUN', root), \
+                 patch.object(network, 'restore', return_value=False), \
+                 patch.object(network, 'install_hotspot'), \
+                 patch.object(network, 'active_uuid', return_value=''), \
+                 patch.object(network, 'command') as cmd:
+                for enabled in ('no', 'yes'):
+                    cmd.reset_mock()
+                    cmd.return_value.stdout = enabled + '\n'
+                    network.tick()
+                    changes = [call.args for call in cmd.call_args_list if 'set' in call.args]
+                    self.assertEqual(changes, [('nmcli', 'device', 'set', 'wlan0', 'autoconnect', 'yes')]
+                                     if enabled == 'no' else [])
+                    self.assertFalse(any('up' in call.args for call in cmd.call_args_list))
+
+    def test_repair_auth_preserves_route_and_other_networks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            baseline = root / 'state/netplan'
+            baseline.mkdir(parents=True)
+            current = root / 'netplan'
+            current.mkdir()
+            path = current / 'wifi.yaml'
+            wifi = {'access-points': {'Lab': {'networkmanager': {'uuid': 'one'}}},
+                    'dhcp4-overrides': {'route-metric': 50}}
+            doc = {'network': {'wifis': {'wlan0': wifi}}}
+            path.write_text(network.yaml.safe_dump(doc))
+            auth = {'key-management': 'psk-sha256', 'password': 'test-password'}
+            wifi['access-points']['Lab']['auth'] = auth
+            (baseline / path.name).write_text(network.yaml.safe_dump(doc))
+            venue = current / 'venue.yaml'
+            venue.write_text('network: {wifis: {wlan0: {access-points: {Venue: {}}}}}')
+            original = venue.read_bytes()
+            with patch.object(network, 'STATE', baseline.parent), \
+                 patch.object(network, 'NETPLAN', current), \
+                 patch.object(network, 'configuration_valid', return_value=True), \
+                 patch.object(network, 'atomic_write', side_effect=Path.write_bytes), \
+                 patch.object(network, 'command') as cmd:
+                with self.assertRaisesRegex(RuntimeError, '认证缺失'):
+                    network.backup()
+                self.assertTrue(network.restore())
+                self.assertEqual(network.yaml.safe_load(path.read_text()), doc)
+                self.assertEqual(venue.read_bytes(), original)
+                self.assertFalse(network.restore())
+                cmd.assert_called_once_with('netplan', 'generate')
+
+
 class NetworkRecoveryTest(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(dir='/run')

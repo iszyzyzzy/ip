@@ -152,7 +152,7 @@ static void dispatch(const proto_packet_t *p)
     out.payload[0]=p->type;
     uint8_t status=STATUS_INVALID;
     if (p->type==CMD_INFO && p->channel==0 && !p->flags && !p->length) {
-        static const uint8_t info[]={1,1,0,3,64,16,0x1f,0,'D','M','-','H','7','2','3'};
+        static const uint8_t info[]={1,3,4,3,64,16,0x3f,0,'D','M','-','H','7','2','3'};
         memcpy(out.payload+2,info,sizeof(info));
         out.length+=sizeof(info);
         status=STATUS_OK;
@@ -160,7 +160,7 @@ static void dispatch(const proto_packet_t *p)
         memcpy(out.payload+2,p->payload,p->length);
         out.length+=p->length;
         status=STATUS_OK;
-    } else if (p->type>=CMD_MOTOR_POSITION && p->type<=CMD_MOTOR_ZERO) {
+    } else if (p->type>=CMD_MOTOR_POSITION && p->type<=CMD_MOTOR_HOME) {
         status=motor_command(p,&out,HAL_GetTick());
     } else if (p->channel>=1 && p->channel<=CAN_CHANNELS) {
         unsigned ch=p->channel-1U;

@@ -88,8 +88,8 @@ static void check_independent_control(void)
     assert(position(3,1,-1,0)==STATUS_OK);
     motor_poll(1,1);
     assert(motor_get(0)->state==MOTOR_RUNNING && motor_get(1)->state==MOTOR_RUNNING);
-    assert(motor_get(0)->output>0 && motor_get(0)->output<=0.5f);
-    assert(motor_get(1)->output<0 && motor_get(1)->output>=-0.5f);
+    assert(fabsf(motor_get(0)->output-(600.0f+0.001f)*12*3/16384)<0.00001f);
+    assert(motor_get(1)->output==-10.0f);
     assert(motor_get(1)->integral==0);
     assert(identifiers[0]==(MOTOR_GM_ID<=4 ? 0x1feU:0x2feU) && identifiers[1]==MOTOR_DM_ID);
     assert(!urgent[0] && !urgent[1]);
@@ -109,6 +109,26 @@ static void check_independent_control(void)
     motor_bus_reset(MOTOR_CAN_CHANNEL); assert(motor_get(1)->fault==MOTOR_FAULT_HOST);
     both_feedback(4); motor_poll(4,1);
     assert(motor_get(1)->state==MOTOR_FAULT);
+}
+
+static void check_pitch_mit(void)
+{
+    reset();
+    uint8_t feedback[8]={0x11,0x88,0x00,0x7f,0xf7,0xff,30,30};
+    motor_receive(MOTOR_CAN_CHANNEL,MOTOR_DM_FEEDBACK_ID,0,feedback,8,1);
+    uint8_t tune[25]={2};
+    const float values[]={20.0f/3.5f,3.5f,0,30,10,12.5f};
+    for (unsigned i=0;i<6;i++) put_float(tune+1+4*i,values[i]);
+    assert(command(CMD_MOTOR_TUNE,tune,sizeof(tune),1)==STATUS_OK);
+    assert(position(2,0,0.1f,1)==STATUS_OK);
+    motor_poll(2,1);
+    uint8_t *b=frames[MOTOR_DM];
+    int p=(b[0]<<8)|b[1];
+    assert(p>=0x8800+261 && p<=0x8800+263);
+    assert(((b[2]<<4)|(b[3]>>4))==2047);
+    assert((((b[3]&15)<<8)|b[4])==163);
+    assert(((b[5]<<4)|(b[6]>>4))==2866);
+    assert((((b[6]&15)<<8)|b[7])==2047);
 }
 static void check_faults_and_arming(void)
 {
@@ -153,10 +173,57 @@ static void check_tuning_and_status(void)
     /* STOP 在第一次位置指令之前也要发送零电流和达妙失能指令。 */
     reset(); motor_stop(3,0); motor_poll(1,1); assert(frames[1][7]==0xfd);
 }
+
+static void check_home(void)
+{
+    const float tick=6.2831853f/8192;
+    float actual=0;
+    reset();
+    gm_feedback(4096,0,0);
+    uint8_t start[13]={1};
+    put_float(start+1,0.5f); put_float(start+5,0.4f); put_float(start+9,0.4f);
+    assert(command(CMD_MOTOR_HOME,start,sizeof(start),0)==STATUS_OK);
+    assert(position(1,0,0,0)==STATUS_BUSY);
+    proto_packet_t request={.type=CMD_MOTOR_HOME,.channel=MOTOR_CAN_CHANNEL,.length=1,.payload={1}};
+    proto_packet_t result={0};
+    uint32_t now;
+    for (now=1;now<20000;++now) {
+        const motor_state_t *motor=motor_get(MOTOR_GM);
+        actual=fminf(0.30f,fmaxf(-0.20f,motor->target));
+        uint16_t angle=(uint16_t)lroundf(4096+actual/tick);
+        uint16_t effort=(uint16_t)(int16_t)lroundf(motor->output*16384/3);
+        uint8_t data[8]={(uint8_t)(angle>>8),(uint8_t)angle,0,0,
+            (uint8_t)(effort>>8),(uint8_t)effort,30,0};
+        motor_receive(MOTOR_CAN_CHANNEL,0x204+MOTOR_GM_ID,0,data,8,now);
+        motor_poll(now,1);
+        if (motor->state!=MOTOR_RUNNING) break;
+        if (now%100==0) assert(motor_command(&request,&result,now)==STATUS_OK);
+    }
+    assert(motor_command(&request,&result,now)==STATUS_OK);
+    assert(result.length==22 && result.payload[2]==3 && motor_get(MOTOR_GM)->state==MOTOR_STOPPED);
+    assert(fabsf(motor_get(MOTOR_GM)->origin-(4096*tick+0.05f))<0.002f);
+    assert(motor_command(&request,&result,now+1)==STATUS_OK && result.payload[2]==3);
+    assert(command(CMD_MOTOR_HOME,start,sizeof(start),now)==STATUS_OK);
+    motor_poll(now+1,0);
+    assert(motor_command(&request,&result,now+1)==STATUS_OK);
+    assert(result.payload[2]==4 && result.payload[5]==MOTOR_FAULT_HOST);
+
+    reset();
+    uint8_t range[9]={1};
+    put_float(range+1,8042*tick); put_float(range+5,130*tick);
+    gm_feedback(4000,0,0);
+    assert(command(CMD_MOTOR_HOME,range,sizeof(range),0)==STATUS_INVALID);
+    reset();
+    gm_feedback(8190,0,0);
+    assert(command(CMD_MOTOR_HOME,range,sizeof(range),0)==STATUS_OK);
+    assert(fabsf(motor_get(MOTOR_GM)->position-8*tick)<0.00001f);
+    assert(motor_get(MOTOR_GM)->state==MOTOR_STOPPED && motor_get(MOTOR_GM)->output==0);
+}
+
 int main(void)
 {
     check_wire_format(); check_feedback_reference(); check_independent_control();
-    check_faults_and_arming(); check_tuning_and_status();
-    puts("电机控制检查通过：封包、独立闭环、零点恢复及故障停止");
+    check_pitch_mit(); check_faults_and_arming(); check_tuning_and_status(); check_home();
+    puts("电机控制检查通过：封包、独立闭环、零点恢复、端点寻边及故障停止");
     return 0;
 }
