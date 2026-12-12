@@ -1,0 +1,405 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="Electron" type="device" pages="1" compressed="false">
+  <diagram id="software" name="IP 机器人软件架构与通信">
+    <mxGraphModel dx="2000" dy="1250" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="0" page="1" pageScale="1" pageWidth="2000" pageHeight="1250" math="0" shadow="0" background="#ffffff">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" value="架构与标注" />
+        <mxCell style="rounded=0;absoluteArcSize=1;arcSize=0;whiteSpace=wrap;html=0;fillColor=#ffffff;strokeColor=none;strokeWidth=1;locked=1;pointerEvents=0;" vertex="1" parent="1" id="paper" value="">
+          <mxGeometry x="0" y="0" width="1999" height="1249" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=54;fontStyle=1;" vertex="1" parent="1" id="title" value="IP 机器人软件架构与通信">
+          <mxGeometry x="56" y="30" width="1100" height="74" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=1;absoluteArcSize=1;arcSize=30;whiteSpace=wrap;html=0;fillColor=#e2effd;strokeColor=#99bde1;strokeWidth=2;" vertex="1" parent="1" id="part-1" value="">
+          <mxGeometry x="1197" y="57" width="44" height="30" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=26;fontStyle=1;" vertex="1" parent="1" id="part-2" value="独立进程">
+          <mxGeometry x="1256" y="40" width="154" height="61" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=1;absoluteArcSize=1;arcSize=6;whiteSpace=wrap;html=0;fillColor=#fff5e7;strokeColor=#d4a571;strokeWidth=2;" vertex="1" parent="1" id="part-3" value="">
+          <mxGeometry x="1467" y="57" width="44" height="30" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=26;fontStyle=1;" vertex="1" parent="1" id="part-4" value="硬件设备">
+          <mxGeometry x="1526" y="40" width="154" height="61" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=1;absoluteArcSize=1;arcSize=30;whiteSpace=wrap;html=0;fillColor=#eef8f6;strokeColor=#79b9ad;strokeWidth=2;dashed=1;dashPattern=5 4;" vertex="1" parent="1" id="part-5" value="">
+          <mxGeometry x="1735" y="57" width="44" height="30" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=26;fontStyle=1;" vertex="1" parent="1" id="part-6" value="云端服务">
+          <mxGeometry x="1794" y="40" width="154" height="61" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=0;absoluteArcSize=1;arcSize=0;whiteSpace=wrap;html=0;fillColor=#ccdae4;strokeColor=none;strokeWidth=1;" vertex="1" parent="1" id="part-7" value="">
+          <mxGeometry x="56" y="130" width="1888" height="2" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=1;absoluteArcSize=1;arcSize=48;whiteSpace=wrap;html=0;fillColor=#f4f8fc;strokeColor=none;strokeWidth=1;" vertex="1" parent="1" id="pi-boundary" value="">
+          <mxGeometry x="510" y="160" width="980" height="1040" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=32;fontStyle=1;" vertex="1" parent="1" id="part-8" value="外部接入">
+          <mxGeometry x="56" y="173" width="323" height="65" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=32;fontStyle=1;" vertex="1" parent="1" id="part-9" value="树莓派 5">
+          <mxGeometry x="510" y="173" width="980" height="65" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=32;fontStyle=1;" vertex="1" parent="1" id="part-10" value="受控硬件">
+          <mxGeometry x="1623" y="173" width="321" height="65" as="geometry" />
+        </mxCell>
+        <mxCell style="group;html=0;recursiveResize=1;container=1;collapsible=0;" vertex="1" parent="1" id="signal" value="">
+          <mxGeometry x="56" y="260" width="323" height="120" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=1;absoluteArcSize=1;arcSize=30;whiteSpace=wrap;html=0;fillColor=#eef8f6;strokeColor=#79b9ad;strokeWidth=2;dashed=1;dashPattern=5 4;" vertex="1" parent="signal" id="part-11" value="">
+          <mxGeometry x="0" y="0" width="323" height="120" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=29;fontStyle=1;" vertex="1" parent="signal" id="part-12" value="公网信令">
+          <mxGeometry x="0" y="11.0" width="323" height="46" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Consolas;fontColor=#086e65;fontSize=30;fontStyle=1;" vertex="1" parent="signal" id="part-13" value="robot-wan-signal">
+          <mxGeometry x="0" y="63.0" width="323" height="45" as="geometry" />
+        </mxCell>
+        <mxCell style="group;html=0;recursiveResize=1;container=1;collapsible=0;" vertex="1" parent="1" id="operator" value="">
+          <mxGeometry x="56" y="460" width="323" height="126" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=1;absoluteArcSize=1;arcSize=30;whiteSpace=wrap;html=0;fillColor=#e2effd;strokeColor=#99bde1;strokeWidth=2;" vertex="1" parent="operator" id="part-14" value="">
+          <mxGeometry x="0" y="0" width="323" height="126" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=29;fontStyle=1;" vertex="1" parent="operator" id="part-15" value="桌面遥控器">
+          <mxGeometry x="0" y="14.0" width="323" height="46" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Consolas;fontColor=#115999;fontSize=26;fontStyle=1;" vertex="1" parent="operator" id="part-16" value="robot-teleop-client">
+          <mxGeometry x="0" y="66.0" width="323" height="45" as="geometry" />
+        </mxCell>
+        <mxCell style="group;html=0;recursiveResize=1;container=1;collapsible=0;" vertex="1" parent="1" id="camera" value="">
+          <mxGeometry x="56" y="657" width="323" height="107" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=1;absoluteArcSize=1;arcSize=6;whiteSpace=wrap;html=0;fillColor=#fff5e7;strokeColor=#d4a571;strokeWidth=2;" vertex="1" parent="camera" id="part-17" value="">
+          <mxGeometry x="0" y="0" width="323" height="107" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=27;fontStyle=1;" vertex="1" parent="camera" id="part-18" value="胸部摄像头">
+          <mxGeometry x="0" y="0" width="323" height="107" as="geometry" />
+        </mxCell>
+        <mxCell style="group;html=0;recursiveResize=1;container=1;collapsible=0;" vertex="1" parent="1" id="mic" value="">
+          <mxGeometry x="56" y="849" width="323" height="104" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=1;absoluteArcSize=1;arcSize=6;whiteSpace=wrap;html=0;fillColor=#fff5e7;strokeColor=#d4a571;strokeWidth=2;" vertex="1" parent="mic" id="part-19" value="">
+          <mxGeometry x="0" y="0" width="323" height="104" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=27;fontStyle=1;" vertex="1" parent="mic" id="part-20" value="头部麦克风">
+          <mxGeometry x="0" y="0" width="323" height="104" as="geometry" />
+        </mxCell>
+        <mxCell style="group;html=0;recursiveResize=1;container=1;collapsible=0;" vertex="1" parent="1" id="llm" value="">
+          <mxGeometry x="56" y="1038" width="323" height="126" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=1;absoluteArcSize=1;arcSize=30;whiteSpace=wrap;html=0;fillColor=#eef8f6;strokeColor=#79b9ad;strokeWidth=2;dashed=1;dashPattern=5 4;" vertex="1" parent="llm" id="part-21" value="">
+          <mxGeometry x="0" y="0" width="323" height="126" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=29;fontStyle=1;" vertex="1" parent="llm" id="part-22" value="云端问答">
+          <mxGeometry x="0" y="14.0" width="323" height="46" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Consolas;fontColor=#086e65;fontSize=30;fontStyle=1;" vertex="1" parent="llm" id="part-23" value="DeepSeek">
+          <mxGeometry x="0" y="66.0" width="323" height="45" as="geometry" />
+        </mxCell>
+        <mxCell style="group;html=0;recursiveResize=1;container=1;collapsible=0;" vertex="1" parent="1" id="uplink" value="">
+          <mxGeometry x="554" y="394" width="348" height="374" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=1;absoluteArcSize=1;arcSize=30;whiteSpace=wrap;html=0;fillColor=#e2effd;strokeColor=#99bde1;strokeWidth=2;" vertex="1" parent="uplink" id="part-24" value="">
+          <mxGeometry x="0" y="0" width="348" height="374" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=29;fontStyle=1;" vertex="1" parent="uplink" id="part-25" value="遥控网关">
+          <mxGeometry x="0" y="23.5" width="348" height="46" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Consolas;fontColor=#115999;fontSize=30;fontStyle=1;" vertex="1" parent="uplink" id="part-26" value="robot-link">
+          <mxGeometry x="0" y="75.5" width="348" height="45" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=0;absoluteArcSize=1;arcSize=0;whiteSpace=wrap;html=0;fillColor=#afcae7;strokeColor=none;strokeWidth=1;" vertex="1" parent="uplink" id="part-27" value="">
+          <mxGeometry x="30" y="145" width="288" height="2" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#3e596f;fontSize=25;fontStyle=0;" vertex="1" parent="uplink" id="part-28" value="接收遥控指令">
+          <mxGeometry x="6" y="162.0" width="336" height="65.0" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#3e596f;fontSize=25;fontStyle=0;" vertex="1" parent="uplink" id="part-29" value="回传设备状态">
+          <mxGeometry x="6" y="227.0" width="336" height="65.0" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#3e596f;fontSize=25;fontStyle=0;" vertex="1" parent="uplink" id="part-30" value="收发音视频">
+          <mxGeometry x="6" y="292.0" width="336" height="65.0" as="geometry" />
+        </mxCell>
+        <mxCell style="group;html=0;recursiveResize=1;container=1;collapsible=0;" vertex="1" parent="1" id="voice" value="">
+          <mxGeometry x="554" y="839" width="348" height="124" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=1;absoluteArcSize=1;arcSize=30;whiteSpace=wrap;html=0;fillColor=#e2effd;strokeColor=#99bde1;strokeWidth=2;" vertex="1" parent="voice" id="part-31" value="">
+          <mxGeometry x="0" y="0" width="348" height="124" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=29;fontStyle=1;" vertex="1" parent="voice" id="part-32" value="语音识别与合成">
+          <mxGeometry x="0" y="13.0" width="348" height="46" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Consolas;fontColor=#115999;fontSize=30;fontStyle=1;" vertex="1" parent="voice" id="part-33" value="robot-voice">
+          <mxGeometry x="0" y="65.0" width="348" height="45" as="geometry" />
+        </mxCell>
+        <mxCell style="group;html=0;recursiveResize=1;container=1;collapsible=0;" vertex="1" parent="1" id="voice-play" value="">
+          <mxGeometry x="554" y="1040" width="348" height="124" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=1;absoluteArcSize=1;arcSize=30;whiteSpace=wrap;html=0;fillColor=#e2effd;strokeColor=#99bde1;strokeWidth=2;" vertex="1" parent="voice-play" id="part-34" value="">
+          <mxGeometry x="0" y="0" width="348" height="124" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=29;fontStyle=1;" vertex="1" parent="voice-play" id="part-35" value="本机语音播报">
+          <mxGeometry x="0" y="13.0" width="348" height="46" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Consolas;fontColor=#115999;fontSize=30;fontStyle=1;" vertex="1" parent="voice-play" id="part-36" value="robot-voice-play">
+          <mxGeometry x="0" y="65.0" width="348" height="45" as="geometry" />
+        </mxCell>
+        <mxCell style="group;html=0;recursiveResize=1;container=1;collapsible=0;" vertex="1" parent="1" id="robotd" value="">
+          <mxGeometry x="1098" y="261" width="348" height="702" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=1;absoluteArcSize=1;arcSize=30;whiteSpace=wrap;html=0;fillColor=#e2effd;strokeColor=#99bde1;strokeWidth=2;" vertex="1" parent="robotd" id="part-37" value="">
+          <mxGeometry x="0" y="0" width="348" height="702" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=29;fontStyle=1;" vertex="1" parent="robotd" id="part-38" value="整机控制中枢">
+          <mxGeometry x="0" y="23.5" width="348" height="46" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Consolas;fontColor=#115999;fontSize=30;fontStyle=1;" vertex="1" parent="robotd" id="part-39" value="robotd">
+          <mxGeometry x="0" y="75.5" width="348" height="45" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=0;absoluteArcSize=1;arcSize=0;whiteSpace=wrap;html=0;fillColor=#afcae7;strokeColor=none;strokeWidth=1;" vertex="1" parent="robotd" id="part-40" value="">
+          <mxGeometry x="30" y="145" width="288" height="2" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#3e596f;fontSize=25;fontStyle=0;" vertex="1" parent="robotd" id="part-41" value="控制权管理与急停">
+          <mxGeometry x="6" y="162.0" width="336" height="104.6" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#3e596f;fontSize=25;fontStyle=0;" vertex="1" parent="robotd" id="part-42" value="动作编排与执行">
+          <mxGeometry x="6" y="266.6" width="336" height="104.6" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#3e596f;fontSize=25;fontStyle=0;" vertex="1" parent="robotd" id="part-43" value="设备状态反馈">
+          <mxGeometry x="6" y="371.2" width="336" height="104.6" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#3e596f;fontSize=25;fontStyle=0;" vertex="1" parent="robotd" id="part-44" value="配置与动作存储">
+          <mxGeometry x="6" y="475.8" width="336" height="104.6" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#3e596f;fontSize=25;fontStyle=0;" vertex="1" parent="robotd" id="part-45" value="音频混合与播放">
+          <mxGeometry x="6" y="580.4" width="336" height="104.6" as="geometry" />
+        </mxCell>
+        <mxCell style="group;html=0;recursiveResize=1;container=1;collapsible=0;" vertex="1" parent="1" id="eyes" value="">
+          <mxGeometry x="1098" y="1040" width="348" height="124" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=1;absoluteArcSize=1;arcSize=30;whiteSpace=wrap;html=0;fillColor=#e2effd;strokeColor=#99bde1;strokeWidth=2;" vertex="1" parent="eyes" id="part-46" value="">
+          <mxGeometry x="0" y="0" width="348" height="124" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=29;fontStyle=1;" vertex="1" parent="eyes" id="part-47" value="双眼渲染">
+          <mxGeometry x="0" y="13.0" width="348" height="46" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Consolas;fontColor=#115999;fontSize=30;fontStyle=1;" vertex="1" parent="eyes" id="part-48" value="eyes">
+          <mxGeometry x="0" y="65.0" width="348" height="45" as="geometry" />
+        </mxCell>
+        <mxCell style="group;html=0;recursiveResize=1;container=1;collapsible=0;" vertex="1" parent="1" id="mcu" value="">
+          <mxGeometry x="1623" y="270" width="321" height="100" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=1;absoluteArcSize=1;arcSize=6;whiteSpace=wrap;html=0;fillColor=#fff5e7;strokeColor=#d4a571;strokeWidth=2;" vertex="1" parent="mcu" id="part-49" value="">
+          <mxGeometry x="0" y="0" width="321" height="100" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=27;fontStyle=1;" vertex="1" parent="mcu" id="part-50" value="H723 控制板">
+          <mxGeometry x="0" y="0" width="321" height="100" as="geometry" />
+        </mxCell>
+        <mxCell style="group;html=0;recursiveResize=1;container=1;collapsible=0;" vertex="1" parent="1" id="base" value="">
+          <mxGeometry x="1597" y="492" width="158" height="91" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=1;absoluteArcSize=1;arcSize=6;whiteSpace=wrap;html=0;fillColor=#fff5e7;strokeColor=#d4a571;strokeWidth=2;" vertex="1" parent="base" id="part-51" value="">
+          <mxGeometry x="0" y="0" width="158" height="91" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=27;fontStyle=1;" vertex="1" parent="base" id="part-52" value="移动底盘">
+          <mxGeometry x="0" y="0" width="158" height="91" as="geometry" />
+        </mxCell>
+        <mxCell style="group;html=0;recursiveResize=1;container=1;collapsible=0;" vertex="1" parent="1" id="neck" value="">
+          <mxGeometry x="1783" y="492" width="161" height="91" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=1;absoluteArcSize=1;arcSize=6;whiteSpace=wrap;html=0;fillColor=#fff5e7;strokeColor=#d4a571;strokeWidth=2;" vertex="1" parent="neck" id="part-53" value="">
+          <mxGeometry x="0" y="0" width="161" height="91" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=27;fontStyle=1;" vertex="1" parent="neck" id="part-54" value="头部电机">
+          <mxGeometry x="0" y="0" width="161" height="91" as="geometry" />
+        </mxCell>
+        <mxCell style="group;html=0;recursiveResize=1;container=1;collapsible=0;" vertex="1" parent="1" id="arms" value="">
+          <mxGeometry x="1623" y="631" width="321" height="100" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=1;absoluteArcSize=1;arcSize=6;whiteSpace=wrap;html=0;fillColor=#fff5e7;strokeColor=#d4a571;strokeWidth=2;" vertex="1" parent="arms" id="part-55" value="">
+          <mxGeometry x="0" y="0" width="321" height="100" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=27;fontStyle=1;" vertex="1" parent="arms" id="part-56" value="双臂舵机">
+          <mxGeometry x="0" y="0" width="321" height="100" as="geometry" />
+        </mxCell>
+        <mxCell style="group;html=0;recursiveResize=1;container=1;collapsible=0;" vertex="1" parent="1" id="amp" value="">
+          <mxGeometry x="1623" y="835" width="321" height="100" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=1;absoluteArcSize=1;arcSize=6;whiteSpace=wrap;html=0;fillColor=#fff5e7;strokeColor=#d4a571;strokeWidth=2;" vertex="1" parent="amp" id="part-57" value="">
+          <mxGeometry x="0" y="0" width="321" height="100" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=27;fontStyle=1;" vertex="1" parent="amp" id="part-58" value="功放与扬声器">
+          <mxGeometry x="0" y="0" width="321" height="100" as="geometry" />
+        </mxCell>
+        <mxCell style="group;html=0;recursiveResize=1;container=1;collapsible=0;" vertex="1" parent="1" id="screens" value="">
+          <mxGeometry x="1623" y="1052" width="321" height="100" as="geometry" />
+        </mxCell>
+        <mxCell style="rounded=1;absoluteArcSize=1;arcSize=6;whiteSpace=wrap;html=0;fillColor=#fff5e7;strokeColor=#d4a571;strokeWidth=2;" vertex="1" parent="screens" id="part-59" value="">
+          <mxGeometry x="0" y="0" width="321" height="100" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#112d46;fontSize=27;fontStyle=1;" vertex="1" parent="screens" id="part-60" value="双眼屏">
+          <mxGeometry x="0" y="0" width="321" height="100" as="geometry" />
+        </mxCell>
+        <object id="route-61" label="" tooltip="遥控器向公网信令服务申请会话。">
+          <mxCell style="edgeStyle=none;orthogonal=0;curved=0;rounded=0;html=0;exitX=0.5;exitY=0;exitPerimeter=0;entryX=0.5;entryY=1;entryPerimeter=0;endArrow=block;endFill=1;endSize=7;startArrow=block;startFill=1;startSize=7;strokeColor=#476680;strokeWidth=3.1;dashed=0;" edge="1" parent="1" source="operator" target="signal">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </object>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#476680;fontSize=24;fontStyle=1;" vertex="1" parent="1" id="part-62" value="WSS">
+          <mxGeometry x="230" y="397" width="103" height="45" as="geometry" />
+        </mxCell>
+        <object id="route-63" label="" tooltip="车端注册在线状态并与桌面端协商 WebRTC 会话。">
+          <mxCell style="edgeStyle=none;orthogonal=0;curved=0;rounded=0;html=0;exitX=1;exitY=0.5;exitPerimeter=0;entryX=0.5;entryY=0;entryPerimeter=0;endArrow=block;endFill=1;endSize=7;startArrow=block;startFill=1;startSize=7;strokeColor=#476680;strokeWidth=3.1;dashed=0;" edge="1" parent="1" source="signal" target="uplink">
+            <mxGeometry relative="1" as="geometry">
+              <Array as="points">
+                <mxPoint x="728" y="320" />
+              </Array>
+            </mxGeometry>
+          </mxCell>
+        </object>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#476680;fontSize=24;fontStyle=1;" vertex="1" parent="1" id="part-64" value="WSS">
+          <mxGeometry x="413" y="263" width="154" height="45" as="geometry" />
+        </mxCell>
+        <object id="route-65" label="" tooltip="控制和状态走数据通道；VP8 视频、Opus 音频走媒体轨。">
+          <mxCell style="edgeStyle=none;orthogonal=0;curved=0;rounded=0;html=0;exitX=1;exitY=0.5;exitPerimeter=0;entryX=0;entryY=0.34492;entryPerimeter=0;endArrow=block;endFill=1;endSize=7;startArrow=block;startFill=1;startSize=7;strokeColor=#476680;strokeWidth=3.1;dashed=0;" edge="1" parent="1" source="operator" target="uplink">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </object>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#476680;fontSize=24;fontStyle=1;" vertex="1" parent="1" id="part-66" value="WebRTC">
+          <mxGeometry x="379" y="468" width="175" height="45" as="geometry" />
+        </mxCell>
+        <object id="route-67" label="" tooltip="摄像头提供 UVC 画面和内置麦克风音频。">
+          <mxCell style="edgeStyle=none;orthogonal=0;curved=0;rounded=0;html=0;exitX=1;exitY=0.5;exitPerimeter=0;entryX=0;entryY=0.846257;entryPerimeter=0;endArrow=block;endFill=1;endSize=7;startArrow=none;startFill=1;startSize=7;strokeColor=#476680;strokeWidth=3.1;dashed=0;" edge="1" parent="1" source="camera" target="uplink">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </object>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#476680;fontSize=24;fontStyle=1;" vertex="1" parent="1" id="part-68" value="USB">
+          <mxGeometry x="379" y="655.5" width="175" height="45" as="geometry" />
+        </mxCell>
+        <object id="route-69" label="" tooltip="robot-voice 通过 ALSA 采集头部 USB 麦克风的声音。">
+          <mxCell style="edgeStyle=none;orthogonal=0;curved=0;rounded=0;html=0;exitX=1;exitY=0.5;exitPerimeter=0;entryX=0;entryY=0.5;entryPerimeter=0;endArrow=block;endFill=1;endSize=7;startArrow=none;startFill=1;startSize=7;strokeColor=#476680;strokeWidth=3.1;dashed=0;" edge="1" parent="1" source="mic" target="voice">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </object>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#476680;fontSize=24;fontStyle=1;" vertex="1" parent="1" id="part-70" value="USB">
+          <mxGeometry x="379" y="846" width="175" height="45" as="geometry" />
+        </mxCell>
+        <mxCell style="ellipse;strokeColor=none;fillColor=#476680;html=0;" vertex="1" parent="1" id="part-71" value="">
+          <mxGeometry x="505" y="896" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="route-72" style="edgeStyle=none;orthogonal=0;curved=0;rounded=0;html=0;exitX=0.5;exitY=0;exitPerimeter=0;entryX=0.18;entryY=1;entryPerimeter=0;endArrow=block;endFill=1;endSize=7;startArrow=none;startFill=1;startSize=7;strokeColor=#476680;strokeWidth=3.1;dashed=0;" edge="1" parent="1" source="part-71" target="uplink">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="510" y="803" />
+              <mxPoint x="616.64" y="803" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <object id="route-73" label="" tooltip="桌面端对话通过 voice.v1 接入，网关将语音转发至 ws://127.0.0.1:8091/voice。">
+          <mxCell style="edgeStyle=none;orthogonal=0;curved=0;rounded=0;html=0;exitX=0.7;exitY=1;exitPerimeter=0;entryX=0.7;entryY=0;entryPerimeter=0;endArrow=block;endFill=1;endSize=7;startArrow=block;startFill=1;startSize=7;strokeColor=#476680;strokeWidth=3.1;dashed=0;" edge="1" parent="1" source="uplink" target="voice">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </object>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#476680;fontSize=24;fontStyle=1;" vertex="1" parent="1" id="part-74" value="WebSocket">
+          <mxGeometry x="818" y="780" width="176" height="45" as="geometry" />
+        </mxCell>
+        <object id="route-75" label="" tooltip="树莓派经 4G 或 Wi-Fi 发送提问文本，接收 DeepSeek 回答。">
+          <mxCell style="edgeStyle=none;orthogonal=0;curved=0;rounded=0;html=0;exitX=1;exitY=0.5;exitPerimeter=0;entryX=0;entryY=0.83;entryPerimeter=0;endArrow=block;endFill=1;endSize=7;startArrow=block;startFill=1;startSize=7;strokeColor=#476680;strokeWidth=3.1;dashed=0;" edge="1" parent="1" source="llm" target="voice">
+            <mxGeometry relative="1" as="geometry">
+              <Array as="points">
+                <mxPoint x="514" y="1101" />
+                <mxPoint x="514" y="941.92" />
+              </Array>
+            </mxGeometry>
+          </mxCell>
+        </object>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#476680;fontSize=24;fontStyle=1;" vertex="1" parent="1" id="part-76" value="HTTPS">
+          <mxGeometry x="382" y="1046" width="131" height="45" as="geometry" />
+        </mxCell>
+        <object id="route-77" label="" tooltip="本机唤醒时，robot-voice 将合成的 PCM 音频写入子进程的标准输入。">
+          <mxCell style="edgeStyle=none;orthogonal=0;curved=0;rounded=0;html=0;exitX=0.67;exitY=1;exitPerimeter=0;entryX=0.67;entryY=0;entryPerimeter=0;endArrow=block;endFill=1;endSize=7;startArrow=none;startFill=1;startSize=7;strokeColor=#476680;strokeWidth=3.1;dashed=0;" edge="1" parent="1" source="voice" target="voice-play">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </object>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#476680;fontSize=24;fontStyle=1;" vertex="1" parent="1" id="part-78" value="管道">
+          <mxGeometry x="803" y="979" width="99" height="45" as="geometry" />
+        </mxCell>
+        <object id="route-79" label="" tooltip="robot.v1.RobotControl，127.0.0.1:50051。提交目标、订阅状态和播放音频。">
+          <mxCell style="edgeStyle=none;orthogonal=0;curved=0;rounded=0;html=0;exitX=1;exitY=0.34492;exitPerimeter=0;entryX=0;entryY=0.373219;entryPerimeter=0;endArrow=block;endFill=1;endSize=7;startArrow=block;startFill=1;startSize=7;strokeColor=#476680;strokeWidth=3.1;dashed=0;" edge="1" parent="1" source="uplink" target="robotd">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </object>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#476680;fontSize=24;fontStyle=1;" vertex="1" parent="1" id="part-80" value="gRPC">
+          <mxGeometry x="902" y="468" width="196" height="45" as="geometry" />
+        </mxCell>
+        <object id="route-81" label="" tooltip="robot-voice-play 调用 127.0.0.1:50051 上的 PlayAudio。">
+          <mxCell style="edgeStyle=none;orthogonal=0;curved=0;rounded=0;html=0;exitX=1;exitY=0.5;exitPerimeter=0;entryX=0;entryY=0.888889;entryPerimeter=0;endArrow=block;endFill=1;endSize=7;startArrow=none;startFill=1;startSize=7;strokeColor=#476680;strokeWidth=3.1;dashed=0;" edge="1" parent="1" source="voice-play" target="robotd">
+            <mxGeometry relative="1" as="geometry">
+              <Array as="points">
+                <mxPoint x="987" y="1102" />
+                <mxPoint x="987" y="885" />
+              </Array>
+            </mxGeometry>
+          </mxCell>
+        </object>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#476680;fontSize=24;fontStyle=1;" vertex="1" parent="1" id="part-82" value="gRPC">
+          <mxGeometry x="995" y="948" width="97" height="45" as="geometry" />
+        </mxCell>
+        <object id="route-83" label="" tooltip="eyes.v1.EyeControl，通过 Unix 域套接字下发姿态和表情。">
+          <mxCell style="edgeStyle=none;orthogonal=0;curved=0;rounded=0;html=0;exitX=0.5;exitY=1;exitPerimeter=0;entryX=0.5;entryY=0;entryPerimeter=0;endArrow=block;endFill=1;endSize=7;startArrow=block;startFill=1;startSize=7;strokeColor=#476680;strokeWidth=3.1;dashed=0;" edge="1" parent="1" source="robotd" target="eyes">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </object>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#476680;fontSize=24;fontStyle=1;" vertex="1" parent="1" id="part-84" value="gRPC">
+          <mxGeometry x="1281" y="979" width="111" height="45" as="geometry" />
+        </mxCell>
+        <object id="route-85" label="" tooltip="H723 运行 h7 固件，桥接底盘和头部电机。">
+          <mxCell style="edgeStyle=none;orthogonal=0;curved=0;rounded=0;html=0;exitX=1;exitY=0.084046;exitPerimeter=0;entryX=0;entryY=0.5;entryPerimeter=0;endArrow=block;endFill=1;endSize=7;startArrow=block;startFill=1;startSize=7;strokeColor=#476680;strokeWidth=3.1;dashed=0;" edge="1" parent="1" source="robotd" target="mcu">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </object>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#476680;fontSize=24;fontStyle=1;" vertex="1" parent="1" id="part-86" value="USB CDC">
+          <mxGeometry x="1446" y="265" width="177" height="45" as="geometry" />
+        </mxCell>
+        <object id="route-87" label="" tooltip="通过 HAT 的两路单线串口发送关节目标并读回位置。">
+          <mxCell style="edgeStyle=none;orthogonal=0;curved=0;rounded=0;html=0;exitX=1;exitY=0.598291;exitPerimeter=0;entryX=0;entryY=0.5;entryPerimeter=0;endArrow=block;endFill=1;endSize=7;startArrow=block;startFill=1;startSize=7;strokeColor=#476680;strokeWidth=3.1;dashed=0;" edge="1" parent="1" source="robotd" target="arms">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </object>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#476680;fontSize=24;fontStyle=1;" vertex="1" parent="1" id="part-88" value="UART × 2">
+          <mxGeometry x="1446" y="626" width="177" height="45" as="geometry" />
+        </mxCell>
+        <object id="route-89" label="" tooltip="robotd 将混音交给 ALSA 声卡，通过 I²S 驱动功放。">
+          <mxCell style="edgeStyle=none;orthogonal=0;curved=0;rounded=0;html=0;exitX=1;exitY=0.888889;exitPerimeter=0;entryX=0;entryY=0.5;entryPerimeter=0;endArrow=block;endFill=1;endSize=7;startArrow=none;startFill=1;startSize=7;strokeColor=#476680;strokeWidth=3.1;dashed=0;" edge="1" parent="1" source="robotd" target="amp">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </object>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#476680;fontSize=24;fontStyle=1;" vertex="1" parent="1" id="part-90" value="I²S">
+          <mxGeometry x="1446" y="830" width="177" height="45" as="geometry" />
+        </mxCell>
+        <object id="route-91" label="" tooltip="双眼渲染进程通过 DRM/KMS 输出两路 DSI 画面。">
+          <mxCell style="edgeStyle=none;orthogonal=0;curved=0;rounded=0;html=0;exitX=1;exitY=0.5;exitPerimeter=0;entryX=0;entryY=0.5;entryPerimeter=0;endArrow=block;endFill=1;endSize=7;startArrow=none;startFill=1;startSize=7;strokeColor=#476680;strokeWidth=3.1;dashed=0;" edge="1" parent="1" source="eyes" target="screens">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </object>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#476680;fontSize=24;fontStyle=1;" vertex="1" parent="1" id="part-92" value="MIPI DSI">
+          <mxGeometry x="1446" y="1047" width="177" height="45" as="geometry" />
+        </mxCell>
+        <mxCell id="route-93" style="edgeStyle=none;orthogonal=0;curved=0;rounded=0;html=0;exitX=0.16511;exitY=1;exitPerimeter=0;entryX=0.5;entryY=0;entryPerimeter=0;endArrow=block;endFill=1;endSize=7;startArrow=block;startFill=1;startSize=7;strokeColor=#476680;strokeWidth=3.1;dashed=0;" edge="1" parent="1" source="mcu" target="base">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#476680;fontSize=24;fontStyle=1;" vertex="1" parent="1" id="part-94" value="CAN1">
+          <mxGeometry x="1694" y="404" width="85" height="45" as="geometry" />
+        </mxCell>
+        <mxCell id="route-95" style="edgeStyle=none;orthogonal=0;curved=0;rounded=0;html=0;exitX=0.74922;exitY=1;exitPerimeter=0;entryX=0.5;entryY=0;entryPerimeter=0;endArrow=block;endFill=1;endSize=7;startArrow=block;startFill=1;startSize=7;strokeColor=#476680;strokeWidth=3.1;dashed=0;" edge="1" parent="1" source="mcu" target="neck">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell style="text;html=0;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=nowrap;spacing=0;spacingTop=0;spacingBottom=0;spacingLeft=0;spacingRight=0;rounded=0;fontFamily=Microsoft YaHei;fontColor=#476680;fontSize=24;fontStyle=1;" vertex="1" parent="1" id="part-96" value="CAN2">
+          <mxGeometry x="1870" y="404" width="85" height="45" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
