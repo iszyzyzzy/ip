@@ -1,0 +1,279 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="2000" height="1250" viewBox="0 0 2000 1250" stroke-linejoin="round" stroke-linecap="round" xml:lang="zh-CN">
+<title>IP 机器人软件架构与通信</title>
+<desc>遥控终端经公网或局域网网关接入车载控制中枢。语音服务负责唤醒、识别和合成，控制中枢驱动各部件。</desc>
+<defs>
+<linearGradient id="indigo" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0.00" stop-color="#2687db"/>
+<stop offset="1.00" stop-color="#124eaa"/>
+</linearGradient>
+<linearGradient id="darkmetal" x1="0" y1="0" x2="1" y2="0">
+<stop offset="0.00" stop-color="#152535"/>
+<stop offset="0.33" stop-color="#425467"/>
+<stop offset="0.67" stop-color="#223245"/>
+<stop offset="1.00" stop-color="#101e2c"/>
+</linearGradient>
+</defs>
+<rect x="0" y="0" width="2000" height="1250" rx="0" fill="#ffffff"/>
+<g id="heading">
+<rect x="58" y="48" width="29" height="42" rx="14" fill="url(#indigo)"/>
+<ellipse cx="70" cy="62" rx="5.2" ry="6.6" fill="#ffffff"/>
+<rect x="94" y="48" width="29" height="42" rx="14" fill="url(#indigo)"/>
+<ellipse cx="106" cy="62" rx="5.2" ry="6.6" fill="#ffffff"/>
+<text x="146" y="89" font-family="Microsoft YaHei" font-size="52" font-weight="700" fill="#132b46" text-anchor="start">IP 机器人软件架构与通信</text>
+<path d="M1070 71h54" fill="none" stroke="#7350bc" stroke-width="4" stroke-dasharray="9 9"/>
+<text x="1143" y="80" font-family="Microsoft YaHei" font-size="24" font-weight="700" fill="#39536a" text-anchor="start">信令协商</text>
+<path d="M1311 71H1349" fill="none" stroke="#1465bc" stroke-width="4"/>
+<g transform="translate(1302 71) rotate(180)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#1465bc"/>
+</g>
+<g transform="translate(1358 71) rotate(0)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#1465bc"/>
+</g>
+<text x="1375" y="80" font-family="Microsoft YaHei" font-size="24" font-weight="700" fill="#39536a" text-anchor="start">遥控与状态</text>
+<path d="M1559 71H1597" fill="none" stroke="#007c79" stroke-width="4"/>
+<g transform="translate(1550 71) rotate(180)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#007c79"/>
+</g>
+<g transform="translate(1606 71) rotate(0)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#007c79"/>
+</g>
+<text x="1623" y="80" font-family="Microsoft YaHei" font-size="24" font-weight="700" fill="#39536a" text-anchor="start">语音</text>
+<path d="M1725 71H1772" fill="none" stroke="#39536a" stroke-width="4"/>
+<g transform="translate(1781 71) rotate(0)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#39536a"/>
+</g>
+<text x="1798" y="80" font-family="Microsoft YaHei" font-size="24" font-weight="700" fill="#39536a" text-anchor="start">设备接口</text>
+<path d="M56 123H1944" fill="none" stroke="#ccdae7" stroke-width="2"/>
+</g>
+<g id="operator">
+<rect x="56" y="156" width="357" height="285" rx="23" fill="#edf4fb"/>
+<g transform="translate(234 220) scale(1.02)">
+<rect x="-40" y="-30" width="80" height="52" rx="6" fill="none" stroke="#1465bc" stroke-width="4"/>
+<path d="M-38 11H38 M0 22V32M-18 32H18" fill="none" stroke="#1465bc" stroke-width="4"/>
+<path d="M-24 -6h11l6 -12 11 21 6 -9h13" fill="none" stroke="#1465bc" stroke-width="3.6"/>
+</g>
+<text x="234" y="309" font-family="Microsoft YaHei" font-size="34" font-weight="700" fill="#132b46" text-anchor="middle">桌面遥控器</text>
+<text x="234" y="355" font-family="Consolas" font-size="26" font-weight="700" fill="#1465bc" text-anchor="middle">robot-teleop-client</text>
+<text x="234" y="401" font-family="Segoe UI" font-size="25" font-weight="400" fill="#39536a" text-anchor="middle">Tauri + Vue</text>
+<rect x="56" y="463" width="357" height="171" rx="22" fill="#edf4fb"/>
+<g transform="translate(113 536) scale(0.83)">
+<rect x="-40" y="-29" width="80" height="58" rx="6" fill="none" stroke="#1465bc" stroke-width="4"/>
+<path d="M-38 -12H38" fill="none" stroke="#1465bc" stroke-width="4"/>
+<ellipse cx="-30" cy="-20" rx="2.4" ry="2.4" fill="#1465bc"/>
+<ellipse cx="-22" cy="-20" rx="2.4" ry="2.4" fill="#1465bc"/>
+<ellipse cx="-14" cy="-20" rx="2.4" ry="2.4" fill="#1465bc"/>
+<path d="M-25 7h15M-17 0v15" fill="none" stroke="#1465bc" stroke-width="4"/>
+<ellipse cx="10" cy="10" rx="4" ry="4" fill="#1465bc"/>
+<ellipse cx="23" cy="3" rx="4" ry="4" fill="#1465bc"/>
+</g>
+<text x="174" y="528" font-family="Microsoft YaHei" font-size="30" font-weight="700" fill="#132b46" text-anchor="start">网页遥控器</text>
+<text x="174" y="573" font-family="Segoe UI" font-size="22" font-weight="700" fill="#1465bc" text-anchor="Consolas">web_remote_control</text>
+</g>
+<g id="signaling">
+<path d="M423 202H527" fill="none" stroke="#7350bc" stroke-width="4" stroke-dasharray="9 9"/>
+<g transform="translate(414 202) rotate(180)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#7350bc"/>
+</g>
+<g transform="translate(536 202) rotate(0)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#7350bc"/>
+</g>
+<path d="M866 202H969" fill="none" stroke="#7350bc" stroke-width="4" stroke-dasharray="9 9"/>
+<g transform="translate(857 202) rotate(180)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#7350bc"/>
+</g>
+<g transform="translate(978 202) rotate(0)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#7350bc"/>
+</g>
+<text x="475" y="183" font-family="Segoe UI" font-size="23" font-weight="700" fill="#7350bc" text-anchor="middle">WSS</text>
+<text x="917" y="183" font-family="Segoe UI" font-size="23" font-weight="700" fill="#7350bc" text-anchor="middle">WSS</text>
+<rect x="537" y="155" width="319" height="94" rx="18" fill="#f3effc"/>
+<text x="697" y="191" font-family="Microsoft YaHei" font-size="26" font-weight="700" fill="#132b46" text-anchor="middle">公网信令</text>
+<text x="697" y="228" font-family="Consolas" font-size="25" font-weight="700" fill="#7350bc" text-anchor="middle">robot-wan-signal</text>
+</g>
+<g id="webrtc">
+<text x="696" y="291" font-family="Microsoft YaHei" font-size="27" font-weight="700" fill="#1465bc" text-anchor="middle">WebRTC 直连或 TURN 中继</text>
+<path d="M424 310H968" fill="none" stroke="#1465bc" stroke-width="5"/>
+<g transform="translate(415 310) rotate(180)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#1465bc"/>
+</g>
+<g transform="translate(977 310) rotate(0)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#1465bc"/>
+</g>
+<text x="696" y="350" font-family="Microsoft YaHei" font-size="23" font-weight="700" fill="#39536a" text-anchor="middle">rpc.v1 指令 · drive.v1 底盘 · state.v1 状态</text>
+<text x="696" y="389" font-family="Microsoft YaHei" font-size="23" font-weight="700" fill="#39536a" text-anchor="middle">stop.v1 急停 · voice.v1 对话</text>
+<text x="696" y="428" font-family="Microsoft YaHei" font-size="23" font-weight="400" fill="#39536a" text-anchor="middle">RTP：VP8 视频回传、Opus 双向音频</text>
+</g>
+<g id="lan">
+<text x="696" y="534" font-family="Segoe UI" font-size="28" font-weight="700" fill="#1465bc" text-anchor="middle">HTTP / WebSocket :8080</text>
+<path d="M424 552H968" fill="none" stroke="#1465bc" stroke-width="5"/>
+<g transform="translate(415 552) rotate(180)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#1465bc"/>
+</g>
+<g transform="translate(977 552) rotate(0)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#1465bc"/>
+</g>
+<text x="696" y="591" font-family="Microsoft YaHei" font-size="23" font-weight="400" fill="#39536a" text-anchor="middle">/api 操作 · /ws 状态与控制</text>
+<text x="696" y="626" font-family="Microsoft YaHei" font-size="23" font-weight="400" fill="#39536a" text-anchor="middle">/talk 喊话 · /voice 对话</text>
+</g>
+<g id="gateways">
+<rect x="980" y="156" width="383" height="478" rx="22" fill="#edf5ff" stroke="#a8c9e9" stroke-width="2"/>
+<text x="1171" y="209" font-family="Microsoft YaHei" font-size="30" font-weight="700" fill="#132b46" text-anchor="middle">车端网关（二选一）</text>
+<path d="M1011 237H1332" fill="none" stroke="#bfd5ea" stroke-width="2"/>
+<text x="1171" y="292" font-family="Microsoft YaHei" font-size="28" font-weight="700" fill="#132b46" text-anchor="middle">公网遥控</text>
+<text x="1171" y="341" font-family="Consolas" font-size="31" font-weight="700" fill="#1465bc" text-anchor="middle">robot-link</text>
+<text x="1171" y="389" font-family="Microsoft YaHei" font-size="23" font-weight="400" fill="#39536a" text-anchor="middle">收发指令，采集音视频</text>
+<path d="M1011 439H1332" fill="none" stroke="#bfd5ea" stroke-width="2"/>
+<text x="1171" y="494" font-family="Microsoft YaHei" font-size="28" font-weight="700" fill="#132b46" text-anchor="middle">局域网遥控</text>
+<text x="1171" y="544" font-family="Consolas" font-size="31" font-weight="700" fill="#1465bc" text-anchor="middle">robot-remote</text>
+<text x="1171" y="593" font-family="Microsoft YaHei" font-size="23" font-weight="400" fill="#39536a" text-anchor="middle">提供网页和本地接口</text>
+</g>
+<g id="voice">
+<rect x="1577" y="156" width="367" height="118" rx="20" fill="#ecf7f6"/>
+<text x="1760" y="204" font-family="Microsoft YaHei" font-size="29" font-weight="700" fill="#132b46" text-anchor="middle">DeepSeek 对话</text>
+<text x="1760" y="246" font-family="Microsoft YaHei" font-size="24" font-weight="400" fill="#39536a" text-anchor="middle">可选云端语音合成</text>
+<path d="M1635 286V361" fill="none" stroke="#007c79" stroke-width="5"/>
+<g transform="translate(1635 277) rotate(-90)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#007c79"/>
+</g>
+<g transform="translate(1635 370) rotate(90)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#007c79"/>
+</g>
+<text x="1665" y="333" font-family="Segoe UI" font-size="25" font-weight="700" fill="#007c79" text-anchor="start">HTTPS / WSS</text>
+<rect x="1577" y="373" width="367" height="261" rx="22" fill="#e7f7f4" stroke="#a5d9d0" stroke-width="2"/>
+<g transform="translate(1760 426) scale(0.88)">
+<path d="M-30 -8v16" fill="none" stroke="#007c79" stroke-width="5"/>
+<path d="M-20 -16v32" fill="none" stroke="#007c79" stroke-width="5"/>
+<path d="M-10 -28v56" fill="none" stroke="#007c79" stroke-width="5"/>
+<path d="M0 -13v26" fill="none" stroke="#007c79" stroke-width="5"/>
+<path d="M10 -23v46" fill="none" stroke="#007c79" stroke-width="5"/>
+<path d="M20 -18v36" fill="none" stroke="#007c79" stroke-width="5"/>
+<path d="M30 -7v14" fill="none" stroke="#007c79" stroke-width="5"/>
+</g>
+<text x="1760" y="501" font-family="Microsoft YaHei" font-size="30" font-weight="700" fill="#132b46" text-anchor="middle">车载语音服务</text>
+<text x="1760" y="550" font-family="Consolas" font-size="31" font-weight="700" fill="#007c79" text-anchor="middle">robot-voice</text>
+<text x="1760" y="595" font-family="Microsoft YaHei" font-size="23" font-weight="400" fill="#39536a" text-anchor="middle">唤醒、语音识别与合成</text>
+<path d="M1375 480H1565" fill="none" stroke="#007c79" stroke-width="5"/>
+<g transform="translate(1366 480) rotate(180)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#007c79"/>
+</g>
+<g transform="translate(1574 480) rotate(0)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#007c79"/>
+</g>
+<text x="1470" y="460" font-family="Segoe UI" font-size="25" font-weight="700" fill="#007c79" text-anchor="middle">WebSocket</text>
+<text x="1470" y="520" font-family="Consolas" font-size="23" font-weight="700" fill="#007c79" text-anchor="middle">:8091/voice</text>
+<text x="1470" y="558" font-family="Microsoft YaHei" font-size="22" font-weight="400" fill="#39536a" text-anchor="middle">语音与文本</text>
+<path d="M1619 637V756" fill="none" stroke="#007c79" stroke-width="5"/>
+<g transform="translate(1619 765) rotate(90)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#007c79"/>
+</g>
+<text x="1649" y="689" font-family="Microsoft YaHei" font-size="22" font-weight="400" fill="#39536a" text-anchor="start">本机唤醒后经 gRPC 播放</text>
+<text x="1649" y="727" font-family="Consolas" font-size="26" font-weight="700" fill="#007c79" text-anchor="start">robot-voice-play</text>
+</g>
+<g id="access">
+<g transform="translate(94 698) scale(0.85)">
+<rect x="-32" y="-22" width="64" height="44" rx="6" fill="none" stroke="#1465bc" stroke-width="4"/>
+<path d="M-20 -9l10 9 -10 9M0 9h17" fill="none" stroke="#1465bc" stroke-width="4"/>
+</g>
+<text x="143" y="707" font-family="Consolas" font-size="28" font-weight="700" fill="#1465bc" text-anchor="start">robotctl</text>
+<text x="288" y="706" font-family="Microsoft YaHei" font-size="24" font-weight="400" fill="#39536a" text-anchor="start">本地调试</text>
+<path d="M411 698H484Q502 698 502 716V751" fill="none" stroke="#1465bc" stroke-width="5"/>
+<g transform="translate(502 765) rotate(90)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#1465bc"/>
+</g>
+<text x="526" y="737" font-family="Segoe UI" font-size="23" font-weight="700" fill="#1465bc" text-anchor="start">gRPC</text>
+<path d="M1031 646V756" fill="none" stroke="#1465bc" stroke-width="5"/>
+<g transform="translate(1031 637) rotate(-90)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#1465bc"/>
+</g>
+<g transform="translate(1031 765) rotate(90)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#1465bc"/>
+</g>
+<text x="1060" y="690" font-family="Segoe UI" font-size="28" font-weight="700" fill="#1465bc" text-anchor="start">gRPC</text>
+<text x="1060" y="731" font-family="Microsoft YaHei" font-size="24" font-weight="400" fill="#39536a" text-anchor="start">控制、状态订阅与音频流</text>
+</g>
+<g id="robotd">
+<rect x="56" y="768" width="1888" height="164" rx="24" fill="#132f50"/>
+<text x="98" y="836" font-family="Microsoft YaHei" font-size="34" font-weight="700" fill="#ffffff" text-anchor="start">整机控制中枢</text>
+<text x="98" y="889" font-family="Consolas" font-size="36" font-weight="700" fill="#8bcdff" text-anchor="start">robotd</text>
+<path d="M395 805V895M951 805V895M1475 805V895" fill="none" stroke="#45617c" stroke-width="2"/>
+<text x="440" y="836" font-family="Consolas" font-size="31" font-weight="700" fill="#ffffff" text-anchor="start">robot.v1.RobotControl</text>
+<text x="440" y="887" font-family="Consolas" font-size="28" font-weight="400" fill="#b2d6ee" text-anchor="start">127.0.0.1:50051</text>
+<text x="997" y="836" font-family="Microsoft YaHei" font-size="30" font-weight="700" fill="#ffffff" text-anchor="start">控制权、急停与动作编排</text>
+<text x="997" y="886" font-family="Microsoft YaHei" font-size="24" font-weight="400" fill="#bfd8ed" text-anchor="start">下发目标，汇总状态和设备反馈</text>
+<g transform="translate(1544 850) scale(1.05)">
+<ellipse cx="0" cy="-18" rx="27" ry="9" fill="none" stroke="#8bcdff" stroke-width="3.5"/>
+<path d="M-27 -18V19C-27 31 27 31 27 19V-18M-27 0C-27 12 27 12 27 0" fill="none" stroke="#8bcdff" stroke-width="3.5"/>
+</g>
+<text x="1600" y="836" font-family="Segoe UI" font-size="30" font-weight="700" fill="#ffffff" text-anchor="start">SQLite</text>
+<text x="1600" y="886" font-family="Microsoft YaHei" font-size="25" font-weight="400" fill="#bfd8ed" text-anchor="start">配置、标定与动作库</text>
+</g>
+<g id="device-interfaces">
+<path d="M121 944V1003" fill="none" stroke="#39536a" stroke-width="4"/>
+<g transform="translate(121 935) rotate(-90)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#39536a"/>
+</g>
+<g transform="translate(121 1012) rotate(90)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#39536a"/>
+</g>
+<text x="150" y="983" font-family="Segoe UI" font-size="25" font-weight="700" fill="#39536a" text-anchor="start">USB CDC</text>
+<rect x="56" y="1015" width="457" height="181" rx="20" fill="#f1f5f9"/>
+<g transform="translate(121 1084) scale(0.95)">
+<rect x="-22" y="-22" width="44" height="44" rx="4" fill="none" stroke="#1465bc" stroke-width="4"/>
+<rect x="-11" y="-11" width="22" height="22" rx="2" fill="none" stroke="#1465bc" stroke-width="3"/>
+<path d="M-32 -14h10M22 -14h10M-14 -32v10M-14 22v10" fill="none" stroke="#1465bc" stroke-width="4"/>
+<path d="M-32 0h10M22 0h10M0 -32v10M0 22v10" fill="none" stroke="#1465bc" stroke-width="4"/>
+<path d="M-32 14h10M22 14h10M14 -32v10M14 22v10" fill="none" stroke="#1465bc" stroke-width="4"/>
+</g>
+<text x="183" y="1076" font-family="Microsoft YaHei" font-size="29" font-weight="700" fill="#132b46" text-anchor="start">运动控制固件</text>
+<text x="183" y="1119" font-family="Consolas" font-size="25" font-weight="700" fill="#1465bc" text-anchor="start">h7</text>
+<text x="87" y="1166" font-family="Microsoft YaHei" font-size="23" font-weight="400" fill="#39536a" text-anchor="start">CAN1 接底盘，CAN2 接头部电机</text>
+<path d="M598 944V1003" fill="none" stroke="#39536a" stroke-width="4"/>
+<g transform="translate(598 935) rotate(-90)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#39536a"/>
+</g>
+<g transform="translate(598 1012) rotate(90)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#39536a"/>
+</g>
+<text x="627" y="983" font-family="Microsoft YaHei" font-size="25" font-weight="700" fill="#39536a" text-anchor="start">UART × 2 + RTS</text>
+<rect x="533" y="1015" width="457" height="181" rx="20" fill="#f1f5f9"/>
+<g transform="translate(598 1084) scale(0.95)">
+<path d="M-25 28H28M-16 27l5 -10H8l5 10M-8 14l-9 -22M5 12l-10 -23M-9 -21l24 -6M-6 -9l24 -7M21 -10l4 9" fill="none" stroke="#1465bc" stroke-width="4"/>
+<ellipse cx="-14" cy="-17" rx="9" ry="9" fill="none" stroke="#1465bc" stroke-width="4"/>
+<ellipse cx="19" cy="-22" rx="7" ry="7" fill="none" stroke="#1465bc" stroke-width="4"/>
+<path d="M20 11l-5 -8 10 -4 9 5 -5 8" fill="none" stroke="#1465bc" stroke-width="3"/>
+</g>
+<text x="660" y="1076" font-family="Microsoft YaHei" font-size="29" font-weight="700" fill="#132b46" text-anchor="start">双臂舵机</text>
+<text x="660" y="1119" font-family="Consolas" font-size="25" font-weight="700" fill="#1465bc" text-anchor="start">U2 / U3</text>
+<text x="564" y="1166" font-family="Microsoft YaHei" font-size="23" font-weight="400" fill="#39536a" text-anchor="start">下发关节目标，轮询舵机位置</text>
+<path d="M1075 944V1003" fill="none" stroke="#39536a" stroke-width="4"/>
+<g transform="translate(1075 935) rotate(-90)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#39536a"/>
+</g>
+<g transform="translate(1075 1012) rotate(90)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#39536a"/>
+</g>
+<text x="1104" y="983" font-family="Microsoft YaHei" font-size="25" font-weight="700" fill="#39536a" text-anchor="start">gRPC · Unix Socket</text>
+<rect x="1010" y="1015" width="457" height="181" rx="20" fill="#f1f5f9"/>
+<g transform="translate(1075 1084) scale(0.95)">
+<path d="M-37 0Q0 -50 37 0Q0 50 -37 0Z" fill="none" stroke="#1465bc" stroke-width="4"/>
+<ellipse cx="0" cy="0" rx="13" ry="13" fill="none" stroke="#1465bc" stroke-width="4"/>
+<ellipse cx="0" cy="0" rx="5" ry="5" fill="#1465bc"/>
+</g>
+<text x="1137" y="1076" font-family="Microsoft YaHei" font-size="29" font-weight="700" fill="#132b46" text-anchor="start">双眼渲染</text>
+<text x="1137" y="1119" font-family="Consolas" font-size="25" font-weight="700" fill="#1465bc" text-anchor="start">eyes</text>
+<text x="1041" y="1166" font-family="Microsoft YaHei" font-size="23" font-weight="400" fill="#39536a" text-anchor="start">通过 DRM/KMS 输出双路画面</text>
+<path d="M1552 935V1003" fill="none" stroke="#39536a" stroke-width="4"/>
+<g transform="translate(1552 1012) rotate(90)">
+<path d="M0 0 L-16 -8.8 V8.8Z" fill="#39536a"/>
+</g>
+<text x="1581" y="983" font-family="Microsoft YaHei" font-size="25" font-weight="700" fill="#39536a" text-anchor="start">ALSA / I²S</text>
+<rect x="1487" y="1015" width="457" height="181" rx="20" fill="#f1f5f9"/>
+<g transform="translate(1552 1084) scale(0.95)">
+<path d="M-30 -10H-19L0 -26V26L-19 10H-30Z" fill="none" stroke="#1465bc" stroke-width="4"/>
+<path d="M10 -13Q22 0 10 13 M19 -22Q41 0 19 22" fill="none" stroke="#1465bc" stroke-width="4"/>
+</g>
+<text x="1614" y="1076" font-family="Microsoft YaHei" font-size="29" font-weight="700" fill="#132b46" text-anchor="start">功放与扬声器</text>
+<text x="1614" y="1119" font-family="Consolas" font-size="25" font-weight="700" fill="#1465bc" text-anchor="start">TAS5756M</text>
+<text x="1518" y="1166" font-family="Microsoft YaHei" font-size="23" font-weight="400" fill="#39536a" text-anchor="start">播放混音后的 PCM 音频</text>
+</g>
+</svg>
