@@ -7,10 +7,12 @@ import {
 } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import modelUrl from '@/assets/robot.glb?url'
+import { type EyeState, loadEyeLayers, mountEyes } from '@/lib/eye-screen'
 import { indices, type ArmSide, type Pose } from '@/lib/pose'
 
 const props = defineProps<{
   pose: Pose
+  eyes?: EyeState
   focus?: ArmSide | 'head'
   selected?: number
   disabled?: boolean
@@ -31,6 +33,7 @@ const ray = new Raycaster()
 const parts = new Map<string, Mesh<BufferGeometry, MeshStandardMaterial>>()
 const axes = new Map<string, Vector3>()
 let renderer: WebGLRenderer | undefined
+let screens: ReturnType<typeof mountEyes> | undefined
 let observer: ResizeObserver
 let azimuth = 0
 let elevation = 0
@@ -44,9 +47,9 @@ function armSide() {
 
 function reset() {
   const side = armSide()
-  azimuth = side ? side * 0.68 : props.focus ? 0.18 : 0.42
-  elevation = side ? 0.14 : props.focus ? 0.04 : 0.21
-  center.set(side * 0.108, side ? -0.127 : props.focus ? 0.12 : -0.36, 0)
+  azimuth = side ? side * 0.68 : props.focus ? -0.054 : 0.42
+  elevation = side ? 0.14 : props.focus ? 0.07 : 0.21
+  center.set(side * 0.108, side ? -0.127 : props.focus ? 0.135 : -0.36, 0)
   camera.zoom = 1
   draw()
 }
@@ -86,7 +89,7 @@ function draw() {
     const side = armSide()
     const aspect = width / height
     const span = side ? Math.max(0.58, 0.6 / aspect)
-      : props.focus ? Math.max(0.5, 0.46 / aspect) : Math.max(1.49, 0.86 / aspect)
+      : props.focus ? Math.max(0.4, 0.38 / aspect) : Math.max(1.49, 0.86 / aspect)
     camera.top = span / 2
     camera.bottom = -camera.top
     camera.right = camera.top * aspect
@@ -151,7 +154,7 @@ function start(e: PointerEvent, index?: number) {
     const angle = props.pose[props.focus! + index] ?? 0
     const dir = tangent(index)
     update = (dx, dy) => emit('joint', index, angle + (dx * dir.x + dy * dir.y) / 110)
-  } else if (props.focus === 'head' && !props.disabled && (hit === 'pitch' || hit === 'yaw')) {
+  } else if (props.focus === 'head' && !props.disabled && (hit === 'pitch' || hit === 'yaw' || hit?.startsWith('eye_'))) {
     const { yaw, pitch } = props.pose
     update = (dx, dy) => emit('look', yaw + dx / 140, pitch + dy / 180)
   } else {
@@ -176,11 +179,15 @@ watch(() => props.focus, () => {
   reset()
 })
 watch(() => [props.pose, props.selected], draw)
+watch(() => props.eyes, eyes => {
+  screens?.update(eyes)
+  draw()
+})
 
 onMounted(async () => {
   try {
     renderer = new WebGLRenderer({ canvas: canvas.value, antialias: true, alpha: true })
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    renderer.setPixelRatio(MathUtils.clamp(window.devicePixelRatio, 1.5, 2))
     const key = new DirectionalLight(0xfff9ed, 2.2)
     key.position.set(3, 5, 4)
     const rim = new DirectionalLight(0x72dfff, 2.6)
@@ -190,7 +197,7 @@ onMounted(async () => {
     observer.observe(canvas.value!)
     reset()
 
-    const model = await new GLTFLoader().loadAsync(modelUrl)
+    const [model, layers] = await Promise.all([new GLTFLoader().loadAsync(modelUrl), loadEyeLayers()])
     if (!renderer) return
     model.scene.traverse(part => {
       if (!(part instanceof Mesh)) return
@@ -202,6 +209,8 @@ onMounted(async () => {
       part.material = material
       if (part.userData.axis) axes.set(part.name, new Vector3().fromArray(part.userData.axis).normalize())
     })
+    screens = mountEyes(model.scene, layers)
+    screens.update(props.eyes)
     scene.add(model.scene)
     draw()
   } catch (err) {
@@ -217,6 +226,7 @@ onUnmounted(() => {
     part.geometry.dispose()
     part.material.dispose()
   }
+  screens?.dispose()
   renderer?.dispose()
   renderer = undefined
 })

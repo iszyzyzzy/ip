@@ -2,14 +2,15 @@
 import { computed, reactive } from 'vue'
 import { useWanClient } from '@/lib/wan-client'
 import { useInputController } from '@/lib/input-controller'
+import type { EyeState } from '@/lib/eye-screen'
 import { usePoseFeedback } from '@/lib/pose'
 import JoystickPad from '@/components/dashboard/sub/JoystickPad.vue'
 import PoseView from '@/components/PoseView.vue'
 
-const props = defineProps<{ eyesFollow?: boolean }>()
+const props = defineProps<{ eyesFollow?: boolean, eyeSettings?: Record<string, any> | null }>()
 const wan = useWanClient()
 const input = useInputController()
-const { pose } = usePoseFeedback()
+const { pose, devices } = usePoseFeedback()
 const preview = reactive({ yaw: 0, pitch: 0 })
 const target = computed(() => wan.online.value ? input.neckPose : preview)
 const disabled = computed(() => wan.online.value && input.headDisabled.value)
@@ -28,6 +29,22 @@ function stickValue(angle: number, index: number) {
   const span = angle < 0 ? -low : high
   return span > 0 ? Math.max(-1, Math.min(1, -angle / span)) : 0
 }
+
+const eyes = computed<EyeState>(() => {
+  const current = devices.value?.eyes
+  const draft = wan.online.value ? props.eyeSettings : null
+  const config = draft ? { ...draft, simulator: { ...draft.simulator } } : current?.config
+  let renderedPose = current?.renderedPose
+  if (props.eyesFollow && !wan.online.value) {
+    const eye = {
+      gazeX: stickValue(target.value.yaw, 0) * 0.6,
+      gazeY: stickValue(target.value.pitch, 1) * -0.6,
+      openness: 1,
+    }
+    renderedPose = { left: eye, right: eye }
+  }
+  return { config, renderedPose, expression: current?.expression }
+})
 
 function stick(x: number, y: number) {
   if (wan.online.value) input.setNeckStick(x, y, props.eyesFollow)
@@ -55,7 +72,7 @@ function degrees(rad: number) {
 <template>
   <div class="head-editor">
     <div class="head-stage">
-      <PoseView focus="head" :pose="{ ...pose, ...target }" :disabled="disabled" @look="look" />
+      <PoseView focus="head" :eyes="eyes" :pose="{ ...pose, ...target }" :disabled="disabled" @look="look" />
       <JoystickPad :size="144" :spring="false" :disabled="disabled" :disabled-label="input.headStatus.value"
         :model-x="stickValue(target.yaw, 0)" :model-y="stickValue(target.pitch, 1)"
         top-label="抬头" @change="stick" />
@@ -78,7 +95,7 @@ function degrees(rad: number) {
 
 <style scoped>
 .head-editor { display: grid; gap: 8px; width: 100%; }
-.head-stage { display: flex; align-items: center; gap: 12px; height: 228px; }
+.head-stage { display: flex; align-items: center; gap: 12px; height: var(--head-height, 228px); }
 .head-stage > :first-child { height: 100%; }
 .axis { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .axis input { min-width: 0; flex: 1; accent-color: var(--cyan); }

@@ -185,7 +185,7 @@ const eyeSliders = [
         </span>
       </div>
 
-      <HeadPose :eyes-follow="eyesFollow" />
+      <HeadPose :eyes-follow="eyesFollow" :eye-settings="dirty ? draft : null" />
 
       <label class="switch-row">
         <input v-model="eyesFollow" type="checkbox" /> 眼屏注视跟随头部调节
@@ -341,7 +341,8 @@ const eyeSliders = [
 <style scoped>
 .head-eyes-grid {
   display: grid;
-  grid-template-columns: 430px minmax(0, 1fr);
+  grid-template-columns: clamp(430px, 48%, 620px) minmax(0, 1fr);
+  --head-height: clamp(228px, 38vh, 360px);
   gap: 12px;
   height: 100%;
   padding-right: 4px;

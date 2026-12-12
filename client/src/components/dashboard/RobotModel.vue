@@ -5,7 +5,7 @@ import { usePoseFeedback } from '@/lib/pose'
 import { useWanClient } from '@/lib/wan-client'
 
 const wan = useWanClient()
-const { pose } = usePoseFeedback()
+const { pose, devices } = usePoseFeedback()
 const status = computed(() => {
   if (!wan.online.value) return '离线 · 装配姿态'
   const count = Object.keys(pose.value).length
@@ -20,7 +20,7 @@ const status = computed(() => {
       <span>整机姿态</span>
       <span class="status" title="无反馈的关节显示装配零位">{{ status }}</span>
     </div>
-    <PoseView :pose="pose" />
+    <PoseView :pose="pose" :eyes="devices?.eyes" />
   </div>
 </template>
 

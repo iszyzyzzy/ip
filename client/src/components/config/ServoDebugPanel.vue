@@ -167,7 +167,7 @@ async function saveCalibration() {
           <span>目标姿态</span>
           <span class="angle mono">J{{ selected + 1 }} · {{ (rows[selected].angle * 180 / Math.PI).toFixed(1) }}°</span>
         </div>
-        <PoseView :pose="target" :focus="side" :selected="selected" @select="selected = $event" @joint="drag" />
+        <PoseView :pose="target" :eyes="devices?.eyes" :focus="side" :selected="selected" @select="selected = $event" @joint="drag" />
         <div class="hint">{{ wan.controlling.value ? '滑条松手即发送；拖模型试摆后点「移动」' : '拖动臂段或编号试摆，拖空白处旋转视角' }}</div>
       </section>
       <div class="joints-grid">
