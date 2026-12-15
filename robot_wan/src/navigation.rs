@@ -1,4 +1,6 @@
-//! 松灵智导：固定连接车内网口；会话只保留登录令牌。
+//! 松灵智导：固定连接车内网口，登录令牌与地图传输数据仅驻留本次会话。
+mod maps;
+
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::StreamExt;
 use reqwest::Client;
@@ -18,8 +20,21 @@ type Sample = Mutex<Option<(Instant, Value)>>;
 
 #[derive(Default, serde::Serialize)]
 struct Mapping {
+    operation: String,
     pending: String,
     message: String,
+    success: bool,
+}
+
+pub(crate) fn parked(c: &Value) -> bool {
+    ["mode", "motion"].iter().all(|key| {
+        c["feedback_age_ms"][*key]
+            .as_u64()
+            .is_some_and(|ms| ms < 300)
+    }) && c["mode"]["mode"] == 3
+        && c["mode"]["switching"] == false
+        && c["motion"]["speed_m_s"].as_f64() == Some(0.0)
+        && c["motion"]["yaw_rate_rad_s"].as_f64() == Some(0.0)
 }
 
 fn mapping(work: &Value) -> bool {
@@ -33,6 +48,9 @@ pub struct Navigation {
     work: Arc<Sample>,
     mapping: Arc<Mutex<Mapping>>,
     image: Sample,
+    lasers: [Sample; 3],
+    last_laser_query: Mutex<Option<Instant>>,
+    upload: Mutex<maps::Upload>,
     active: AtomicBool,
     pub gate: tokio::sync::Mutex<()>,
 }
@@ -51,6 +69,9 @@ impl Default for Navigation {
             work: Default::default(),
             mapping: Default::default(),
             image: Default::default(),
+            lasers: Default::default(),
+            last_laser_query: Default::default(),
+            upload: Default::default(),
             active: AtomicBool::new(false),
             gate: Default::default(),
         }
@@ -86,20 +107,31 @@ impl Navigation {
 
     pub fn snapshot(&self) -> Value {
         json!({"connected":!self.token.lock().unwrap().is_empty(),"active":self.active(),
-               "mapping":*self.mapping.lock().unwrap(),
+               "tools":true, "mapping":*self.mapping.lock().unwrap(),
                "pose":sample(&self.pose,3),"work":sample(&self.work,9)})
+    }
+
+    fn requested(&self, uri: &str) -> bool {
+        if uri.starts_with("real_time_laser/") {
+            return self
+                .last_laser_query
+                .lock()
+                .unwrap()
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(5));
+        }
+        uri != "real_time_map_png" || mapping(&sample(&self.work, 9))
     }
 
     async fn feed(&self, uri: &str, slot: &Sample) {
         loop {
-            if (uri != "real_time_map_png" || mapping(&sample(&self.work, 9)))
+            if self.requested(uri)
                 && !self.token.lock().unwrap().is_empty()
                 && let Ok((mut ws, _)) = connect_async(format!("ws://{HOST}:6060/{uri}")).await
             {
                 while let Ok(Some(Ok(frame))) =
                     tokio::time::timeout(Duration::from_secs(10), ws.next()).await
                 {
-                    if frame.is_close() {
+                    if frame.is_close() || !self.requested(uri) {
                         break;
                     }
                     if let Ok(reply) = serde_json::from_slice(frame.into_data().as_ref())
@@ -117,18 +149,25 @@ impl Navigation {
         tokio::join!(
             self.feed("real_time_pose", &self.pose),
             self.feed("real_time_work_status", &self.work),
-            self.feed("real_time_map_png", &self.image)
+            self.feed("real_time_map_png", &self.image),
+            self.feed("real_time_laser/front", &self.lasers[0]),
+            self.feed("real_time_laser/back", &self.lasers[1]),
+            self.feed("real_time_laser/camera", &self.lasers[2])
         );
     }
 
-    fn request(&self, path: &str, params: Value) -> Result<reqwest::RequestBuilder> {
+    fn authorized(&self, req: reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder> {
         let token = self.token.lock().unwrap().clone();
         ensure!(!token.is_empty(), "请先登录底盘");
-        Ok(self
-            .http
-            .get(format!("http://{HOST}/api/{path}"))
-            .bearer_auth(token)
-            .query(&params))
+        Ok(req.bearer_auth(token))
+    }
+
+    fn request(&self, path: &str, params: Value) -> Result<reqwest::RequestBuilder> {
+        self.authorized(
+            self.http
+                .get(format!("http://{HOST}/api/{path}"))
+                .query(&params),
+        )
     }
 
     async fn get(&self, path: &str, params: Value) -> Result<Value> {
@@ -174,15 +213,24 @@ impl Navigation {
             }
             _ => bail!("未知建图命令"),
         };
-        // 启动可能超过两分钟，不能让串行 RPC 队列里的控制续租等待底盘。
-        let req = self
-            .request(path, params)?
-            .timeout(Duration::from_secs(150));
+        self.begin_map_request(op, self.request(path, params)?, done)
+    }
+
+    // 启动可能超过两分钟，不能让串行 RPC 队列里的控制续租等待底盘。
+    fn begin_map_request(
+        &self,
+        op: &str,
+        req: reqwest::RequestBuilder,
+        done: &'static str,
+    ) -> Result<Value> {
+        let req = req.timeout(Duration::from_secs(150));
         let progress = self.mapping.clone();
         let work = self.work.clone();
         *progress.lock().unwrap() = Mapping {
+            operation: op.into(),
             pending: op.into(),
             message: String::new(),
+            success: false,
         };
         *self.image.lock().unwrap() = None;
         tokio::spawn(async move {
@@ -191,9 +239,10 @@ impl Navigation {
             // 后续指令只依据应答之后上报的工作状态，尤其不能把超时视为已停止。
             *work.lock().unwrap() = None;
             state.pending.clear();
+            state.success = result.is_ok();
             state.message = match result {
                 Ok(_) => done.into(),
-                Err(err) => format!("建图操作未确认：{err}"),
+                Err(err) => format!("地图操作未确认：{err}"),
             };
         });
         Ok(json!({"pending":op}))
@@ -217,8 +266,23 @@ impl Navigation {
                 *self.token.lock().unwrap() = token.into();
                 Ok(Value::Null)
             }
+            "walls" => self.get("vm/get/by/mapname", map).await,
+            "laser" => {
+                *self.last_laser_query.lock().unwrap() = Some(Instant::now());
+                Ok(
+                    json!({"front":sample(&self.lasers[0],3), "back":sample(&self.lasers[1],3),
+                    "camera":sample(&self.lasers[2],3)}),
+                )
+            }
+            "export" => self.export(map).await,
+            "upload" => {
+                ensure!(!self.token.lock().unwrap().is_empty(), "请先登录底盘");
+                self.upload.lock().unwrap().append(&params)
+            }
             "maps" => self.get("map/get/all", json!({})).await,
             "points" => self.get("point/get/by/mapname", map).await,
+            "routes" => self.get("route/get/by/mapname", map).await,
+            "roads" => self.get("road_net/get/by/mapname", map).await,
             "image" => self.get("map/get/png", map).await,
             "live_image" => Ok(sample(&self.image, 3)["data"].take()),
             _ => bail!("未知导航查询"),
@@ -260,6 +324,28 @@ impl Navigation {
             return self.get("nav/task/resume", json!({})).await;
         }
         ensure!(!self.active(), "请先停止上一个任务");
+        if matches!(
+            op,
+            "wall_add"
+                | "wall_update"
+                | "wall_delete"
+                | "erase"
+                | "clear_cost"
+                | "import"
+                | "point_save"
+                | "point_delete"
+                | "route_save"
+                | "route_delete"
+                | "road_save"
+                | "road_delete"
+        ) {
+            ensure!(
+                work.is_object()
+                    && !matches!(work["robotNavActionStatus"].as_i64(), Some(2 | 4 | 5)),
+                "请确认底盘工作状态并停止导航"
+            );
+            return self.edit_map(op, &p, &work).await;
+        }
         let map = p["map"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -270,6 +356,11 @@ impl Navigation {
         ensure!(work["mapName"] == map, "当前地图不符或工作状态已过期");
         let road = p["road"] == true;
         let (path, query) = match op {
+            "route" => {
+                let id = p["id"].as_u64().context("请选择路径")?;
+                self.check_item("route", map, id).await?;
+                ("nav/task/follow/route/id", json!({"id":id, "repeats":1}))
+            }
             "trail" => (
                 "nav/task/follow/mapping/route",
                 json!({"mapName":map,"repeats":1}),

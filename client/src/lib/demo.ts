@@ -1,4 +1,5 @@
 import defaults from '../../../robotd/default-config.json'
+import { DemoMap, demoLaser } from './demo-maps'
 import { evalCurveWeight } from './curve-math'
 import { previewJoints, toPwm, toRadians, type ArmSide, type Joint } from './joints'
 import type { ActionPreset, ActionRecord, ChassisMode, PresetStep, RobotState, StateSnapshot } from './types'
@@ -51,7 +52,7 @@ export class DemoSession {
   }
   private pose = { position: { x: 340, y: 220 }, angle: 0 }
   private mapName = '演示展厅'
-  private maps = new Map<string, Point[]>([[this.mapName, []]])
+  private maps = new Map([[this.mapName, new DemoMap()]])
   private newMap = ''
   private trace: Point[] = []
   private remaining: Point[] = []
@@ -263,7 +264,7 @@ export class DemoSession {
     this.state.revision = String(++this.seq)
     this.publish({ seq: this.seq, epoch: this.state.owner ? 'demo' : '', dropped_drive: 0,
       video: 'inactive', mic: 'inactive', talk: { phase: 'idle' }, state: copy(this.state),
-      nav: { connected: true, active: !!this.goal, pose: copy(this.pose),
+      nav: { connected: true, tools: true, active: !!this.goal, pose: copy(this.pose),
         mapping: { pending: '', message: '' },
         work: { mapName: this.newMap || this.mapName, robotMapStatus: this.newMap ? 2 : 1, robotNavDetailStatusText: status, robotNavActionStatusText: status } } })
   }
@@ -336,16 +337,28 @@ export class DemoSession {
         else this.records.push(record)
         return copy(record)
       }
-      case 'nav_query':
-        if (p.op === 'maps') return Array.from(this.maps, ([name, trace]) => ({ name, width: 680, height: 440, trace }))
+      case 'nav_query': {
+        if (p.op === 'maps') return Array.from(this.maps, ([name, m]) => ({ name, width: 680, height: 440, trace:m.trace, erased:m.erased }))
         if (p.op === 'live_image') return copy(this.trace)
-        if (p.op === 'points') return [
-          { id: 1, pointName: '接待处', x: 105, y: 330, angle: 270 },
-          { id: 2, pointName: '展示区', x: 560, y: 110, angle: 180 },
-          { id: 3, pointName: '入口', x: 340, y: 390, angle: 270 },
-        ]
+        if (p.op === 'laser') return demoLaser(this.pose.position.x, this.pose.position.y, this.pose.angle)
+        const m = this.maps.get(p.map)!
+        if (p.op === 'export') return { format:'ip-demo-1', name:p.map, ...copy(m) }
+        if (p.op === 'points' || p.op === 'walls' || p.op === 'routes' || p.op === 'roads') return copy(m[p.op as 'points' | 'walls' | 'routes' | 'roads'])
         throw new Error('仅支持演示地图')
+      }
       case 'nav_task':
+        if (p.op === 'import') {
+          const m = DemoMap.load(p.demo)
+          let name = p.demo.name
+          while (this.maps.has(name)) name += ' 副本'
+          this.maps.set(name, m)
+          return { name }
+        }
+        if (p.op === 'clear_cost') return {}
+        if (p.op === 'erase' || /^(wall|point|route|road)_/.test(p.op)) {
+          this.maps.get(p.map)!.edit(copy(p))
+          return {}
+        }
         if (s.teaching_mask || this.playback) throw new Error('请先结束示教或动作')
         this.drive = park
         this.paused = p.op === 'pause'
@@ -356,19 +369,27 @@ export class DemoSession {
         }
         if (p.op === 'map_save' || p.op === 'map_discard') {
           if (p.op === 'map_save') {
-            this.maps.set(this.newMap, this.trace)
+            const m = new DemoMap()
+            m.trace = this.trace
+            this.maps.set(this.newMap, m)
             this.mapName = this.newMap
           }
           this.newMap = ''
           this.trace = []
         }
         if (p.op === 'switch') this.mapName = p.map
-        if (p.op === 'trail') {
-          this.remaining = [...this.maps.get(this.mapName)!]
+        const map = this.maps.get(this.mapName)!
+        if (p.op === 'init') this.pose = { position: { x: p.x, y: p.y }, angle: p.angle }
+        if (p.op === 'trail' || p.op === 'route') {
+          this.remaining = p.op === 'route' ? map.route(p.id) : [...map.trace]
           this.goal = this.remaining.shift()
         }
-        if (p.op === 'init') this.pose = { position: { x: p.x, y: p.y }, angle: p.angle }
-        if (p.op === 'goal' || p.op === 'point') this.goal = { x: p.x, y: p.y, angle: p.angle }
+        if (p.op === 'goal' || p.op === 'point') {
+          const dest = { x: p.x, y: p.y, angle: p.angle }
+          const { x, y } = this.pose.position
+          this.remaining = p.road ? map.viaRoad([x, y], dest) : [dest]
+          this.goal = this.remaining.shift()
+        }
         return {}
       default: throw new Error('此功能需要连接真车')
     }

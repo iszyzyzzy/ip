@@ -92,7 +92,8 @@ export interface StateSnapshot {
       robotNavDetailStatusText: string
       robotNavActionStatusText: string
     }
-    mapping?: { pending: string, message: string }
+    tools?: boolean
+    mapping?: { pending: string, message: string, operation?: string, success?: boolean }
   }
   dropped_drive: number
   video: MediaPhase

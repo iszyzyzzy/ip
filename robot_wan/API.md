@@ -46,7 +46,7 @@ APP 音轨在全双工模式下使用 **`sendrecv`**（SDP 须包含 Opus）；�
 | `get_state` / `get_config` / `list_actions` | `{}` | `RobotState` / `ConfigSnapshot` / `ActionList` |
 | `get_ai` / `set_ai` | `{}` / `{epoch,settings:{url,model,prompt,tts,key?,clear_key?}}` | 车端设置，返回 has_key，不回传密钥 |
 | `nav_query` | `{op:"login",username,password}`、`{op:"maps"}`、`{op:"image"或"points",map}`、`{op:"live_image"}` | 登录、地图列表、图像、点位或实时建图 PNG |
-| `nav_task` | `{epoch,op,map?,id?,x?,y?,angle?,road?}` | switch / init / point / goal / trail / pause / resume / stop |
+| `nav_task` | `{epoch,op,map?,id?,x?,y?,angle?,road?}` | switch / init / point / goal / trail / route / pause / resume / stop |
 | `nav_task` | `{epoch,op:"map_start",map,bag?}`、`{epoch,op:"map_save",remark?}` 或 `{epoch,op:"map_discard"}` | 异步启动、保存或放弃建图 |
 | `list_sounds` | `{}` | 车端预制语音文件名列表 `{"names":[…]}` |
 | `speaker` | `{"sound":"问候"}` 播放音库中的 WAV，`{"volume":65}` 调车端扬声器音量 | 返回 AudioStatus。音量为 0～100，作用于当前和后续的音频；robotd 重启时恢复为 100 |
@@ -152,3 +152,13 @@ robot-link --robot-id car-01 --signal wss://robot.example.com/robot/v1/signal \
 `state.v1.nav` 中 `work` 是底盘工作状态，`pose` 是栅格坐标和顺时针角度，过期分别置空。地图 PNG 用同一请求 ID 的 `{type:"map_chunk",id,data}` 依次传送 base64，最终 `reply.result.length` 为总字符数。选点 `goal` 和初始化定位 `init` 传地图名、像素栅格 x/y 与航向角；已存点 `point` 传点 ID。road=true 沿路网。任务期间暂停手动驾驶，收到停止应答后恢复。`trail` 传当前地图名，沿建图路径循线一次。
 
 建图操作立即返回 `{pending:op}`。请求执行中 `nav.mapping.pending` 为操作名，驾驶和其他建图操作暂停，续租照常处理。底盘应答或超时后该字段清空，`nav.mapping.message` 给出结果，待下一帧 `work` 确认是否正在建图（`robotStatus == 2` 或 `robotMapStatus == 2`）。建图中允许手动驾驶。`live_image` 取最近 3 秒内的实时 PNG，沿用地图分片协议，无新鲜图像时返回 null。
+
+### 地图作业与维护
+
+`nav.tools=true` 表示车端支持以下扩展。读取用 `nav_query`，写入用带控制权 `epoch` 的 `nav_task`，地图名使用 `map`。写入前结束导航、动作和示教。更新和删除前车端核对记录 ID 所属地图。
+
+- 读取 `points / routes / roads / walls`。新增或更新用 `point_save / route_save / road_save`，更新传 `id`。点位传 `pointName,pointSn,x,y,angle,type,remark`，路径传 `pathName,pathSn,points,remark`（points 为点位编号数组），路网传 `graph,remark`（graph 为有向邻接对象，车端转换为字符串）。删除用 `point_delete / route_delete / road_delete` 和 `id`。以 `route` 加 `id` 下发一次路径巡航。
+- `wall_add / wall_update` 传 `points:[[x,y],…],closed,remark`，围栏首尾由车端闭合。更新或 `wall_delete` 传 `id`。`erase` 传多边形 `points`。
+- `laser` 按需读取 `front/back/camera`，返回栅格点数组，超过 3 秒无数据置空。`clear_cost` 要求当前地图、驻车及静止反馈。
+- `export` 返回原始文件的 base64 分片。沿用 `map_chunk`，最终结果带 `format:"archive",name,length`；点云、虚拟墙、路径和路网以 `format:"json"` 传分片 JSON，长度按 JS 字符串计。原有 PNG 协议不变。
+- `upload` 以 `id,offset,chunk` 在会话中顺序暂存文件，每片最多 36000 原始字节，chunk 为 base64，返回已收字节数。上限 32 MiB。`nav_task` 的 `import` 传同一 `id`、文件名 `name` 和总字节数 `size`，车端使用 multipart 字段 `file` 导入。与建图一样，等待 `nav.mapping.operation` 对应的 `pending` 清空，检查 `success` 和 `message`。

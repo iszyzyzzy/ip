@@ -280,6 +280,9 @@ impl Control {
                 .await?;
             if params["op"] != "stop" && params["op"] != "pause" {
                 let state = self.robot.call("get_state", json!({})).await?;
+                if params["op"] == "clear_cost" && !crate::navigation::parked(&state["devices"]["chassis"]) {
+                    return Err(ApiError::new("FAILED_PRECONDITION", "需新鲜的驻车和静止反馈才能清除代价地图"));
+                }
                 if state["teaching_mask"].as_u64().unwrap_or(0) != 0
                     || state["action"].as_str().is_some_and(|a| !a.is_empty())
                     || self

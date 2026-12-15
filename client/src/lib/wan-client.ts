@@ -306,7 +306,12 @@ function handleChannelMessage(raw: string) {
       waiter.reject(new Error(`${msg.error.code ? msg.error.code + ': ' : ''}${text}`))
     } else {
       if (waiter.image && waiter.image.length !== msg.result.length) waiter.reject(new Error('地图传输不完整'))
-      else waiter.resolve(waiter.image ?? msg.result)
+      else if (waiter.image && msg.result.format === 'archive') {
+        waiter.resolve({ name: msg.result.name, base64: waiter.image })
+      } else if (waiter.image && msg.result.format === 'json') {
+        try { waiter.resolve(JSON.parse(waiter.image)) }
+        catch { waiter.reject(new Error('地图数据解析失败')) }
+      } else waiter.resolve(waiter.image ?? msg.result)
     }
   }
 }
@@ -400,7 +405,7 @@ async function rpc<T = any>(
     const timer = window.setTimeout(() => {
       rpcPending.delete(id)
       reject(new Error(`命令 ${method} 超时`))
-    }, RPC_TIMEOUT_MS)
+    }, method === 'nav_query' && params.op === 'export' ? 120_000 : RPC_TIMEOUT_MS)
     rpcPending.set(id, {
       resolve: value => {
         if (method === 'update_config') clearLeaseState()
@@ -837,7 +842,7 @@ export function useWanClient() {
     snapshot: readonly(snapshot),
     mapping: computed(() => {
       const nav = snapshot.value?.nav
-      return !!nav?.mapping?.pending || nav?.work?.robotStatus === 2 || nav?.work?.robotMapStatus === 2
+      return !!nav?.mapping?.pending.startsWith('map_') || nav?.work?.robotStatus === 2 || nav?.work?.robotMapStatus === 2
     }),
     state: readonly(state),
     backendError: readonly(backendError),

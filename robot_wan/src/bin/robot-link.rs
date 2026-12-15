@@ -116,17 +116,46 @@ async fn commands(
             "set_gamepad" => gamepad.set_binding(&control.robot, &params).await,
             _ => control.call(method, params, generation).await,
         };
-        // 地图 PNG 可能超过 SCTP 单条消息上限，分片只传 base64。
-        if method == "nav_query" && matches!(msg["params"]["op"].as_str(), Some("image" | "live_image"))
-            && let Ok(Value::String(png)) = &result {
-            for part in png.as_bytes().chunks(24000) {
-                let packet = json!({"type":"map_chunk","id":msg["id"],"data":String::from_utf8_lossy(part)});
-                if channel.send_text(packet.to_string()).await.is_err() { break; }
+        let result = match result {
+            Ok(mut value) if method == "nav_query" => {
+                let op = msg["params"]["op"].as_str().unwrap_or_default();
+                let mut meta = json!({});
+                let payload = match op {
+                    "image" | "live_image" if value.is_string() => value.take(),
+                    "export" => {
+                        meta["format"] = json!("archive");
+                        meta["name"] = value["name"].take();
+                        value["base64"].take()
+                    }
+                    "laser" | "walls" | "routes" | "roads" => {
+                        meta["format"] = json!("json");
+                        Value::String(value.to_string())
+                    }
+                    _ => Value::Null,
+                };
+                if let Value::String(text) = payload {
+                    // 给控制续租留出带宽；每个分片都必须是完整 UTF-8。
+                    let mut rest = text.as_str();
+                    while !rest.is_empty() {
+                        if channel.ready_state() != RTCDataChannelState::Open { break; }
+                        if channel.buffered_amount().await > 256 * 1024 {
+                            tokio::time::sleep(Duration::from_millis(15)).await;
+                            continue;
+                        }
+                        let n = rest.floor_char_boundary(24000.min(rest.len()));
+                        let packet = json!({"type":"map_chunk","id":msg["id"],"data":&rest[..n]});
+                        if channel.send_text(packet.to_string()).await.is_err() { break; }
+                        rest = &rest[n..];
+                    }
+                    meta["length"] = json!(text.encode_utf16().count());
+                    Ok(meta)
+                } else {
+                    Ok(value)
+                }
             }
-            let _ = channel.send_text(answer(&msg["id"], Ok(json!({"length":png.len()})))).await;
-        } else {
-            let _ = channel.send_text(answer(&msg["id"], result)).await;
-        }
+            other => other,
+        };
+        let _ = channel.send_text(answer(&msg["id"], result)).await;
     }
 }
 
@@ -244,6 +273,8 @@ impl Session {
         let (video_state, video_rx) = watch::channel("inactive");
         let (mic_state, mic_rx) = watch::channel("inactive");
         let (rpc, rpc_rx) = mpsc::channel(16);
+        // 文件、地图和点云应答不能排在同一串行队列的续租命令之前。
+        let (bulk, bulk_rx) = mpsc::channel(8);
         let (stop, stop_rx) = mpsc::channel(1);
         let arms = control.clone();
         let arm_rx = control.arms.subscribe();
@@ -264,6 +295,7 @@ impl Session {
                 }
             }),
             drive_task,
+            tokio::spawn(commands(bulk_rx, control.clone(), talk.clone(), gamepad.clone(), false)),
             tokio::spawn(commands(
                 rpc_rx,
                 control.clone(),
@@ -409,6 +441,7 @@ impl Session {
         pc.on_data_channel(Box::new(move |channel| {
             let control = ctrl.clone();
             let rpc = rpc.clone();
+            let bulk = bulk.clone();
             let stop = stop.clone();
             let video = video_rx.clone();
             let mic = mic_rx.clone();
@@ -435,6 +468,7 @@ impl Session {
                     let weak = weak.clone();
                     let control = control.clone();
                     let rpc = rpc.clone();
+                    let bulk = bulk.clone();
                     let stop = stop.clone();
                     Box::pin(async move {
                         if !message.is_string || message.data.len() > 60_000 {
@@ -456,7 +490,10 @@ impl Session {
                                 let _ = stop.try_send((channel, msg, control.generation()));
                             }
                             _ => {
-                                if let Err(e) = rpc.try_send((channel, msg, control.generation())) {
+                                let queue = if msg["method"] == "nav_query"
+                                    && matches!(msg["params"]["op"].as_str(), Some("export" | "upload" | "walls" | "routes" | "roads" | "laser" | "image" | "live_image"))
+                                { &bulk } else { &rpc };
+                                if let Err(e) = queue.try_send((channel, msg, control.generation())) {
                                     let (channel, msg, _) = e.into_inner();
                                     let _ = channel
                                         .send_text(answer(
