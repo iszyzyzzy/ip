@@ -15,7 +15,7 @@ out = Path(__file__).resolve().parent
 root = out.parent
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
-scene.name = "IP · 冰蓝外壳"
+scene.name = "IP · 冰蓝外壳 V2"
 bpy.context.preferences.filepaths.save_version = 0
 quick = "draft" in sys.argv
 
@@ -40,7 +40,7 @@ def paint(name, color, rough=0.4, metal=0):
 hair = paint("霜雪", "f3f5ff", 0.375)
 shade = paint("银蓝", "dce6ff", 0.38)
 dark = paint("发里", "238fc5")
-skin = paint("瓷", "ffe1d4", 0.5)
+skin = paint("瓷", "ffdfd1", 0.61)
 lip = paint("浅笑", "924551")
 coat = paint("雪白", "fafaff", 0.41)
 plum = paint("冰蓝", "079ce0", 0.28, 0.16)
@@ -214,7 +214,11 @@ def piping(name, mat, w, r, h, radius, x=0, d=0, wave=lambda a: 0):
     )
 
 
-# 把实机七层画稿的静止表情铺到脸上，背面不重复投影。
+# 同一个坐标控制脸部曲面和七层眼屏，瞳距不随眼睛开度变化。
+eye_x, eye_y = 35, 247
+eye_w, eye_h = 68, 82
+
+
 def porcelain():
     folder = root / "eyes/assets"
     cfg = json.loads((folder / "eye.json").read_text())
@@ -225,35 +229,50 @@ def porcelain():
         pixels = np.empty(w * h * 4, np.float32)
         img.pixels.foreach_get(pixels)
         layers.append(pixels.reshape(h, w, 4))
-    y, x = np.mgrid[0:512, 0:1024]
-    y = 310 - (y + 0.5) * 110 / 512
-    x = (x + 0.5) * 200 / 1024 - 100
-    base = np.full((*x.shape, 3), skin.diffuse_color[:3])
-    blush = np.exp(-(((abs(x) - 51) / 17) ** 2) - ((y - 269) / 7) ** 2)
-    base += blush[..., None] * [0, -0.28, -0.19]
-    u = (abs(x) - 42) / 65
-    v = (249 - y) / 65
 
-    def over(rgb, i, mirror=False):
-        s = (u * np.sign(x) if mirror else u) + 0.5
-        px = layers[i][
-            np.clip(((v + 0.5) * h).astype(int), 0, h - 1), np.clip((s * w).astype(int), 0, w - 1)
+    y, x = np.mgrid[0:640, 0:1152]
+    y = 310 - (y + 0.5) * 110 / 640
+    x = (x + 0.5) * 200 / 1152 - 100
+    base = np.full((*x.shape, 3), skin.diffuse_color[:3])
+    blush = np.exp(-(((abs(x) - 44) / 14) ** 2) - ((y - 269) / 6.1) ** 2)
+    base += blush[..., None] * [0, -0.294, -0.12]
+    u = (abs(x) - eye_x) / eye_w
+    v = (eye_y - y) / eye_h
+    # 抬起眼睑中段，让外眼角保持原来的高度；虹膜和高光不随眼眶镜像。
+    lid = v + 0.64 * u**2
+    gaze = (abs(x) - eye_x + 1.4) * np.sign(x) / 78
+
+    def sample(i, s, t):
+        return layers[i][
+            np.clip(((t + 0.5) * h).astype(int), 0, h - 1),
+            np.clip(((s + 0.5) * w).astype(int), 0, w - 1),
         ]
+
+    def over(rgb, px):
         a = px[:, :, 3:]
         return rgb * (1 - a) + px[:, :, :3] * a
 
-    inset = over(base, 3)
-    for i in (0, 1, 2):
-        inset = over(inset, i, True)
-    alpha = layers[3][
-        np.clip(((v + 0.5) * h).astype(int), 0, h - 1),
-        np.clip(((u + 0.5) * w).astype(int), 0, w - 1),
-        3:,
-    ]
-    base += (inset - base) * alpha
-    for i in (5, 4, 6):
-        base = over(base, i)
-    image = bpy.data.images.new("眼屏 · 定睛", 1024, 512, alpha=False)
+    socket = sample(3, u, v + 0.48 * u**2)
+    iris = sample(0, gaze * (1 + 2.5 * v**2), v + 0.006)
+    # 在上睫毛下加深虹膜，留住下半部的透光。
+    light = np.clip((0.04 - v) * 6.4, 0, 1)[..., None]
+    iris[:, :, :3] *= [0.072, 0.265, 0.58] + light * [0.06, 0.68, 1.5]
+    inset = over(socket[:, :, :3], iris)
+    inset = over(inset, sample(1, gaze / 1.72, v / 1.4))
+    # 靠近睫毛的遮光、弧形反光和画稿一起烘焙，转头时反光不会浮在脸外。
+    shadow = np.clip((lid - 0.015) * 5.2, 0, 0.73)
+    inset *= 1 - shadow[:, :, None]
+    shine = np.clip((1 - ((gaze + 0.079) / 0.026) ** 2 - ((v - 0.096) / 0.031) ** 2) * 2, 0, 1)
+    inset += shine[..., None] * [1.3, 1.56, 1.9]
+    highlights = sample(2, gaze - 0.058, v + 0.004)
+    highlights[:, :, 3] *= np.clip(1 + 4 * v, 0.18, 1)
+    inset = over(inset, highlights)
+    base += (inset - base) * socket[:, :, 3:]
+    base = over(base, sample(5, u, v + 0.48 * u**2))
+    base = over(base, sample(4, u, lid))
+    base = over(base, sample(6, u * 0.77, v - 0.046))
+
+    image = bpy.data.images.new("眼屏 · 定睛", x.shape[1], x.shape[0], alpha=False)
     image.pixels.foreach_set(np.dstack((base, np.ones_like(x))).astype(np.float32).ravel())
     image.pack()
     m = skin.copy()
@@ -266,28 +285,36 @@ def porcelain():
     return m
 
 
+# 下半脸单独向前收拢：下巴在嘴的下方，不沿球面退回颈部。
 face_profile = [
-    (114, 3, 3),
-    (127, 48, 41),
-    (154, 76, 66),
-    (191, 90, 80),
-    (222, 93, 84),
-    (248, 89, 81),
-    (265, 82, 74),
-    (280, 69, 62),
-    (293, 47, 44),
-    (301, 23, 22),
-    (303, 3, 3),
+    (114, 3, 3, 7),
+    (127, 48, 41, 7),
+    (154, 76, 66, 7),
+    (191, 89, 80, 7),
+    (222, 89, 82, 7),
+    (243, 84, 79, 8),
+    (258, 81, 75, 10),
+    (268, 77, 70, 13),
+    (276, 70, 63, 17),
+    (283, 59, 53, 22),
+    (290, 44, 41, 28),
+    (296, 25, 25, 35),
+    (298.5, 12, 13, 39),
+    (299.2, 2, 3, 41),
 ]
 
 
 def face_shape(x, h, d, a):
-    nose = 4.5 * exp(-((x / 5.2) ** 2) - ((h - 271) / 5) ** 2)
-    eyes = -1.6 * exp(-(((abs(x) - 42) / 18) ** 4) - ((h - 249) / 18) ** 4)
-    return x, h, d + (nose + eyes) * max(0, cos(a))
+    c = max(0, cos(a))
+    # 正面轻微展平，避免转头时远侧眼睛被球面压窄。
+    plane = 27 * sin(a) ** 2 * exp(-(((h - 245) / 44) ** 2))
+    cheek = 2.25 * exp(-(((abs(x) - 43) / 20) ** 2) - ((h - 268) / 10) ** 2)
+    nose = 3.8 * exp(-((x / 4.5) ** 2) - ((h - 265) / 4) ** 2)
+    eye = 1.4 * exp(-(((abs(x) - eye_x) / 18) ** 2) - ((h - eye_y) / 17) ** 2)
+    return x, h, d + (plane + cheek + nose + eye) * c
 
 
-face = body("面颊", porcelain(), face_profile, depth=7, warp=face_shape, n=144, steps=10)
+face = body("面颊", porcelain(), face_profile, warp=face_shape, n=160, steps=9)
 uv = face.data.uv_layers.new()
 for lp in face.data.loops:
     v = (face.data.vertices[lp.vertex_index].co + origins[head]) / 0.0024
@@ -299,21 +326,22 @@ for lp in face.data.loops:
 
 def face_depth(x, h):
     profile = np.array(spline(face_profile, 24))
-    a, b = [np.interp(h, profile[:, 0], col) for col in profile.T[1:]]
-    return 7 + b * sqrt(1 - (x / a) ** 2)
+    w, r, center = [np.interp(h, profile[:, 0], col) for col in profile.T[1:]]
+    a = atan2(x, sqrt(w * w - x * x))
+    return face_shape(x, h, center + r * cos(a), a)[2]
 
 
 tube(
     "浅笑",
     lip,
     [
-        (x, h, face_depth(x, h) + 0.33, r)
+        (x, h, face_depth(x, h) + 0.25, r)
         for x, h, r in [
-            (-11, 282, 0.18),
-            (-6, 284.6, 0.83),
-            (0, 285.5, 1),
-            (6, 284.6, 0.83),
-            (11, 282, 0.18),
+            (-9.2, 275.25, 0.14),
+            (-5.4, 277.4, 0.75),
+            (0, 278.1, 0.89),
+            (5.4, 277.4, 0.75),
+            (9.2, 275.25, 0.14),
         ]
     ],
 )
@@ -407,8 +435,8 @@ for s in (-1, 1):
             (78, 205, 27, 15, 13),
             (83, 248, 32, 16, 20),
             (79, 283, 38, 13, 16),
-            (73, 302, 42, 8, 10),
-            (62, 313, 47, 0.35, 0.4),
+            (70, 301, 48, 8, 10),
+            (53, 313, 58, 0.35, 0.4),
         ],
         s,
         0.45,
@@ -436,9 +464,9 @@ for s in (-1, 1):
             (0, 114, 48, 6, 10),
             (18, 136, 73, 18, 15),
             (36, 170, 81, 19, 17),
-            (48, 202, 81, 17, 16),
-            (55, 225, 78, 10, 12),
-            (67, 245, 72, 0.32, 0.46),
+            (50, 202, 81, 14, 16),
+            (56, 223, 78, 8, 12),
+            (64, 240, 75, 0.32, 0.46),
         ],
         s,
         0.47,
@@ -454,9 +482,9 @@ for s in (-1, 1):
             (69, 158, 53, 17, 33),
             (81, 188, 54, 18, 30),
             (84, 218, 54, 18, 29),
-            (79, 246, 54, 16, 27),
-            (65, 270, 56, 9, 17),
-            (45, 281, 62, 0.45, 0.45),
+            (78, 240, 57, 16, 27),
+            (63, 265, 66, 9, 17),
+            (40, 274, 78, 0.45, 0.45),
         ],
         s,
         0.47,
@@ -483,9 +511,9 @@ lock(
     [
         (-6, 132, 66, 4, 5),
         (-20, 167, 86, 12, 10),
-        (-20, 207, 92, 8, 9),
-        (-16, 227, 91, 4, 6),
-        (-10, 238, 91, 0.2, 0.6),
+        (-21, 200, 92, 7, 9),
+        (-18, 218, 91, 4, 6),
+        (-12, 228, 91, 0.2, 0.6),
     ],
 )
 lock(
@@ -495,8 +523,8 @@ lock(
         (1, 113, 51, 3, 4),
         (11, 151, 84, 14, 11),
         (18, 185, 91, 15, 13),
-        (22, 215, 94, 10, 10),
-        (21, 243, 95, 0.45, 0.45),
+        (20, 202, 94, 8, 10),
+        (17, 224, 95, 0.45, 0.45),
     ],
 )
 lock(
@@ -506,16 +534,46 @@ lock(
         (-1, 110, 47, 4, 9),
         (-5, 142, 82, 17, 13),
         (-6, 173, 93, 21, 15),
-        (-3, 208, 98, 18, 13),
-        (3, 232, 98, 11, 10),
-        (13, 248, 96, 0.4, 0.45),
+        (-4, 201, 98, 15, 13),
+        (-1, 219, 98, 9, 10),
+        (8, 235, 96, 0.4, 0.45),
     ],
     tilt=0.1,
 )
 lock(
     "额发梢",
     hair,
-    [(0, 147, 74, 0.5, 1), (6, 177, 94, 9, 11), (14, 212, 100, 9, 9), (17, 237, 99, 0.2, 0.4)],
+    [(0, 147, 74, 0.5, 1), (6, 177, 94, 9, 11), (12, 203, 100, 7, 9), (14, 224, 99, 0.2, 0.4)],
+)
+
+# 让碎发沿主发束掠过，不遮住瞳孔。
+lock(
+    "额发细束",
+    hair,
+    [
+        (-14, 136, 80, 0.25, 0.3),
+        (-14, 155, 100, 1.6, 1.8),
+        (-9, 175, 108, 2.1, 2.8),
+        (1, 190, 110, 2.1, 2.8),
+        (16, 201, 107, 1.6, 2.2),
+        (29, 206, 101, 0.15, 0.15),
+    ],
+)
+lock(
+    "额发细束",
+    hair,
+    [
+        (-15, 138, 86, 0.2, 0.2),
+        (-13, 160, 101, 1.5, 2),
+        (-2, 179, 109, 1.6, 2.5),
+        (12, 187, 105, 1.6, 2.5),
+        (23, 189, 100, 0.12, 0.15),
+    ],
+)
+lock(
+    "额角",
+    hair,
+    [(-24, 149, 78, 0.1, 0.2), (-29, 178, 92, 3, 3), (-28, 205, 96, 2.1, 2.2), (-23, 221, 94, 0.1, 0.1)],
 )
 
 group = frame
@@ -947,7 +1005,7 @@ def light(name, loc, power, size, color):
 light("主光", (-2.2, -2.9, 3.4), 146, 1.85, (1, 0.89, 0.78))
 light("补光", (2.5, -2, 1.8), 58, 2.3, (0.72, 0.89, 1))
 light("轮廓", (1.2, 1.3, 2.7), 195, 1.6, (0.84, 1, 0.94))
-light("眼神", (-0.2, -2, 0.8), 18, 1.1, (1, 0.85, 0.8))
+light("眼神", (-0.18, -1.55, 1.28), 23, 1.12, (1, 0.885, 0.81))
 cam = bpy.data.objects.new("正交相机", bpy.data.cameras.new("正交"))
 setpieces.objects.link(cam)
 scene.camera = cam
