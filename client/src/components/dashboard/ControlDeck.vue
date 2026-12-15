@@ -2,6 +2,7 @@
 import SpeakerPanel from "./SpeakerPanel.vue"
 import { computed } from 'vue'
 import {
+  Camera, Eye, GitBranch, Navigation,
   Hand,
   Mic,
   MicOff,
@@ -15,10 +16,16 @@ import {
 import JoystickPad from '@/components/dashboard/sub/JoystickPad.vue'
 import { useInputController } from '@/lib/input-controller'
 import { clientConfig, saveClientConfig } from '@/lib/settings'
-import type { ChassisMode, SpeedGear } from '@/lib/types'
+import type { ChassisMode, ConfigShortcut, SpeedGear } from '@/lib/types'
 import { useWanClient } from '@/lib/wan-client'
 
-const emit = defineEmits<{ openConfig: [] }>()
+const emit = defineEmits<{ openConfig: [shortcut?: ConfigShortcut] }>()
+const shortcuts = [
+  { id: 'presets', label: '调姿与示教', icon: Camera },
+  { id: 'sequences', label: '动作编排', icon: GitBranch },
+  { id: 'head', label: '头部与眼屏', icon: Eye },
+  { id: 'navigation', label: '底盘导航', icon: Navigation },
+] as const
 const wan = useWanClient()
 const input = useInputController()
 const modes: { value: ChassisMode, label: string }[] = [
@@ -42,7 +49,8 @@ const neckDeg = computed(() => ({
 }))
 
 function selectGear(gear: SpeedGear) {
-  saveClientConfig({ speed_gear: gear })
+  if (wan.demo.value) input.demoGear.value = gear
+  else saveClientConfig({ speed_gear: gear })
 }
 
 function toggleListen() {
@@ -119,7 +127,7 @@ function onStopClick() {
                   v-for="g in gears"
                   :key="g.value"
                   class="dv-btn dv-btn-sm"
-                  :class="{ active: clientConfig.speed_gear === g.value }"
+                  :class="{ active: input.speedGear.value === g.value }"
                   @click="selectGear(g.value)"
                 >
                   {{ g.label }}
@@ -194,7 +202,7 @@ function onStopClick() {
         </div> -->
 
         <!-- 4. 语音对讲与监听 -->
-        <div class="deck-group voice-group">
+        <div v-if="!wan.demo.value" class="deck-group voice-group">
           <div class="group-header">
             <span class="group-title">语音</span>
             <span class="group-header-line" />
@@ -226,6 +234,18 @@ function onStopClick() {
         </div>
 
         <SpeakerPanel class="deck-group sound-group" />
+        <div v-if="wan.demo.value" class="deck-group shortcuts">
+          <div class="group-header">
+            <span class="group-title">演示操作</span>
+            <span class="group-header-line" />
+          </div>
+          <div class="shortcut-grid">
+            <button v-for="item in shortcuts" :key="item.id" class="dv-btn dv-btn-sm"
+              @click="emit('openConfig', item.id)">
+              <component :is="item.icon" :size="15" /> {{ item.label }}
+            </button>
+          </div>
+        </div>
         <div class="corner-config">
           <button class="dv-btn dv-btn-sm config-btn" title="打开配置后台" @click="emit('openConfig')">
             <Settings :size="14" /> {{ wan.state.value?.teaching_mask ? '示教中' : wan.snapshot.value?.nav?.active ? '导航中' : '配置' }}
@@ -443,6 +463,12 @@ function onStopClick() {
 }
 
 .sound-group { flex: 0 1 230px; min-width: 158px; }
+
+.shortcuts { flex: 1; }
+.shortcut-grid { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+@media (max-width: 1199px) {
+  .shortcuts { display: none; }
+}
 
 .corner-config {
   margin-left: auto;

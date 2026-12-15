@@ -5,11 +5,12 @@ import { usePoseFeedback } from '@/lib/pose'
 import { useWanClient } from '@/lib/wan-client'
 
 const wan = useWanClient()
-const { pose, devices } = usePoseFeedback()
+const { pose, devices, pending } = usePoseFeedback()
 const status = computed(() => {
-  if (!wan.online.value) return '离线 · 装配姿态'
+  if (pending.value) return pending.value
+  if (wan.demo.value) return wan.state.value?.action || '本地模拟'
   const count = Object.keys(pose.value).length
-  if (!count) return '无反馈 · 装配姿态'
+  if (!count) return '等待姿态反馈…'
   const total = wan.config.value?.waist ? 15 : 14
   return count === total ? '实时反馈' : `部分反馈 ${count}/${total}`
 })
@@ -21,7 +22,7 @@ const status = computed(() => {
       <span>整机姿态</span>
       <span class="status" title="无反馈的关节显示装配零位">{{ status }}</span>
     </div>
-    <PoseView :pose="pose" :eyes="devices?.eyes" />
+    <PoseView :inactive="!!pending || !Object.keys(pose).length" :pose="pose" :eyes="devices?.eyes" />
   </div>
 </template>
 

@@ -7,7 +7,7 @@ import { useWanClient } from '@/lib/wan-client'
 const props = defineProps<{ seconds: number }>()
 const emit = defineEmits<{ moved: [] }>()
 const wan = useWanClient()
-const { devices, pose } = usePoseFeedback()
+const { devices, pose, pending } = usePoseFeedback()
 const axis = computed(() => wan.online.value ? wan.config.value?.waist?.axis : null)
 const draft = ref<number>()
 const busy = ref(false)
@@ -18,9 +18,9 @@ const low = computed(() => axis.value?.min_rad ?? -Math.PI / 4)
 const high = computed(() => axis.value?.max_rad ?? Math.PI / 4)
 const angle = computed(() => draft.value ?? pose.value.waist ?? 0)
 const target = computed(() => ({ ...pose.value, waist: angle.value }))
+const waiting = computed(() => pending.value || (!axis.value ? '腰部未标定' : pose.value.waist == null ? '等待腰部反馈…' : ''))
 const status = computed(() => {
-  if (!axis.value) return wan.online.value ? '腰部未标定 · 仅预览' : '离线试摆'
-  if (pose.value.waist == null) return '等待有效腰部反馈'
+  if (waiting.value) return waiting.value
   if (!wan.controlling.value) return '未取得控制'
   if (wan.state.value?.action || wan.snapshot.value?.nav?.active || wan.state.value?.teaching_mask) return '请先结束动作、导航或示教'
   const c = devices.value?.chassis
@@ -29,7 +29,7 @@ const status = computed(() => {
   if (!(props.seconds >= 0.001 && props.seconds <= 9.999)) return '请检查运动时间'
   return ''
 })
-watch([wan.online, wan.configRevision], () => { draft.value = undefined; error.value = '' })
+watch([waiting, wan.configRevision], () => { draft.value = undefined; error.value = '' })
 
 function adjust(rad: number) {
   draft.value = Math.max(low.value, Math.min(high.value, rad))
@@ -50,21 +50,21 @@ async function move() {
 <template>
   <div class="waist">
     <div class="preview dv-card">
-      <PoseView :pose="target" :eyes="devices?.eyes" focus="waist" @turn="adjust" />
-      <span>左右拖动上衣试摆，拖空白处旋转视角</span>
+      <PoseView :inactive="!!waiting" :pose="target" :eyes="devices?.eyes" focus="waist" @turn="adjust" />
+      <span v-if="!waiting">左右拖动上衣或裙摆试摆，拖空白处旋转视角</span>
     </div>
     <div class="values dv-card">
       <div class="dv-section-title">
         <span>腰部旋转</span>
-        <strong class="mono">{{ (angle * deg).toFixed(1) }}°</strong>
+        <strong v-if="!waiting" class="mono">{{ (angle * deg).toFixed(1) }}°</strong>
       </div>
-      <input type="range" aria-label="腰部角度" step="0.1" :min="Math.ceil(low * deg * 10) / 10" :max="Math.floor(high * deg * 10) / 10"
+      <input type="range" :disabled="!!waiting" aria-label="腰部角度" step="0.1" :min="Math.ceil(low * deg * 10) / 10" :max="Math.floor(high * deg * 10) / 10"
         :value="angle * deg" @input="adjust(($event.target as HTMLInputElement).valueAsNumber / deg)" />
-      <div class="limits mono"><span>{{ (low * deg).toFixed(1) }}°</span><span>{{ (high * deg).toFixed(1) }}°</span></div>
-      <span v-if="pose.waist != null">实测 {{ (pose.waist * deg).toFixed(1) }}°</span>
+      <div v-if="axis" class="limits mono"><span>{{ (low * deg).toFixed(1) }}°</span><span>{{ (high * deg).toFixed(1) }}°</span></div>
+      <span v-if="pose.waist != null">{{ wan.demo.value ? '模拟' : '实测' }} {{ (pose.waist * deg).toFixed(1) }}°</span>
       <div class="buttons">
-        <button class="dv-btn dv-btn-sm" @click="adjust(0)">目标归零</button>
-        <button v-if="axis" class="dv-btn dv-btn-sm" @click="draft = undefined">跟随反馈</button>
+        <button class="dv-btn dv-btn-sm" :disabled="!!waiting" @click="adjust(0)">目标归零</button>
+        <button v-if="axis" class="dv-btn dv-btn-sm" :disabled="!!waiting" @click="draft = undefined">跟随反馈</button>
         <button class="dv-btn dv-btn-sm dv-btn-ok" :disabled="!!status || busy || draft == null" @click="move">移动</button>
       </div>
       <span>{{ error || status || '点击移动后，待腰部停稳再采集实测角度' }}</span>

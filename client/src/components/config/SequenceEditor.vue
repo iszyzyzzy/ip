@@ -314,7 +314,7 @@ function runSeq(seqName: string) {
           </div>
           <button
             class="dv-btn dv-btn-sm"
-            :disabled="!wan.controlling.value || !!runningName"
+            :disabled="!wan.controlling.value || wan.stateExpired.value || !!runningName || !!wan.state.value?.teaching_mask || !!wan.snapshot.value?.nav?.active"
             title="运行测试"
             @click.stop="runSeq(item.action.name)"
           >

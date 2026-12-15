@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import DemoFloor from '@/components/DemoFloor.vue'
 import { useWanClient } from '@/lib/wan-client'
 
 type Point = { id?: number, pointName?: string, x: number, y: number, angle: number }
@@ -39,8 +40,7 @@ async function loadMap() {
   points.value = []
   goal.value = undefined
   if (!floor.value) return
-  const png = await query('image')
-  image.value = 'data:image/png;base64,' + png
+  if (!wan.demo.value) image.value = 'data:image/png;base64,' + await query('image')
   points.value = (await query('points')) ?? []
 }
 
@@ -86,7 +86,7 @@ function command(op: string) {
   run(async () => {
     await wan.rpc('nav_task', { op, map: selected.value, id: p?.id, x: p?.x, y: p?.y,
       angle: p?.angle, road: road.value })
-    msg.value = '底盘已接受指令'
+    msg.value = wan.demo.value ? '本地模拟直线移动' : '底盘已接受指令'
   })
 }
 </script>
@@ -95,14 +95,14 @@ function command(op: string) {
   <div class="navigation dv-scroll">
     <div class="toolbar">
       <strong>松灵智导</strong>
-      <span class="mono">10.7.5.99</span>
+      <span v-if="!wan.demo.value" class="mono">10.7.5.99</span>
       <span v-if="!wan.online.value">请先连接车辆</span>
       <span v-else-if="nav?.connected" class="dv-pill" :class="live ? 'ok' : 'warn'">
         {{ live ? live.mapName + ' · ' + (live.robotNavDetailStatusText || live.robotNavActionStatusText) : '等待工作状态' }}
       </span>
-      <span v-if="pose" class="mono">X {{ pose.position.x }}　Y {{ pose.position.y }}　{{ pose.angle.toFixed(1) }}°</span>
+      <span v-if="pose" class="mono">X {{ Math.round(pose.position.x) }}　Y {{ Math.round(pose.position.y) }}　{{ pose.angle.toFixed(1) }}°</span>
       <button v-if="nav?.connected" class="dv-btn dv-btn-sm" :disabled="busy" @click="run(refresh)">刷新地图</button>
-      <button v-if="nav?.connected" class="dv-btn dv-btn-sm" @click="relogin = !relogin">重新登录</button>
+      <button v-if="nav?.connected && !wan.demo.value" class="dv-btn dv-btn-sm" @click="relogin = !relogin">重新登录</button>
     </div>
     <form v-if="!nav?.connected || relogin" class="toolbar" @submit.prevent="login">
       <input class="dv-input" aria-label="底盘账号" v-model="user" required autocomplete="username" />
@@ -112,9 +112,10 @@ function command(op: string) {
     <div v-if="msg" role="status">{{ msg }}</div>
     <div class="workspace">
       <div class="map dv-card">
-        <svg v-if="image && floor" :viewBox="'0 0 ' + floor.width + ' ' + floor.height"
+        <svg v-if="(wan.demo.value || image) && floor" :viewBox="'0 0 ' + floor.width + ' ' + floor.height"
           :style="{ aspectRatio: floor.width + '/' + floor.height }" @click="pick">
-          <image :href="image" :width="floor.width" :height="floor.height" />
+          <DemoFloor v-if="wan.demo.value" />
+          <image v-else :href="image" :width="floor.width" :height="floor.height" />
           <circle v-for="p in points" :key="p.id" :cx="p.x" :cy="p.y" r="6" fill="#076078" stroke="white"
             @click.stop="goal = { ...p }"><title>{{ p.pointName }}</title></circle>
           <g v-if="goal" :transform="`translate(${goal.x} ${goal.y}) rotate(${goal.angle})`">
@@ -142,7 +143,7 @@ function command(op: string) {
           <label>航向 ° <input class="dv-input" type="number" min="0" max="359.99" step="0.1" :disabled="goal.id != null" v-model.number="goal.angle" /></label>
           <button class="dv-btn dv-btn-sm" :disabled="locked || !current || nav?.active" @click="command('init')">以此点初始化定位</button>
         </template>
-        <label><input type="checkbox" v-model="road" /> 沿路网行驶</label>
+        <label v-if="!wan.demo.value"><input type="checkbox" v-model="road" /> 沿路网行驶</label>
         <button class="dv-btn dv-btn-ok" :disabled="locked || !goal || !pose || nav?.active"
           @click="command(goal?.id == null ? 'goal' : 'point')">开始导航</button>
         <div class="pair">

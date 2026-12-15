@@ -5,10 +5,12 @@ import type { ActionRecord } from '@/lib/types'
 import { useWanClient } from '@/lib/wan-client'
 
 import WaistPose from './WaistPose.vue'
+import { usePoseFeedback } from '@/lib/pose'
 import HeadPose from './HeadPose.vue'
 import ServoDebugPanel from './ServoDebugPanel.vue'
 
 const wan = useWanClient()
+const { pending } = usePoseFeedback()
 const busy = ref(false)
 const msg = ref('')
 const editing = ref<ActionRecord | null>(null)
@@ -46,12 +48,12 @@ watch(teaching, (mask, previous) => {
 
 async function teach(arm: typeof teachArms[number]) {
   const free = !(teaching.value & arm.bit)
-  if (!confirm(free ? '请先托住' + arm.label + '。卸力后手臂会下落，断开连接不会自动恢复。确认进入示教？'
+  if (!wan.demo.value && !confirm(free ? '请先托住' + arm.label + '。卸力后手臂会下落，断开连接不会自动恢复。确认进入示教？'
     : '请托住' + arm.label + '，确认在当前位置恢复保持？')) return
   busy.value = true
   try {
     await wan.rpc('targets', { teaching: { right_arm: arm.bit === 2, free } })
-    msg.value = free ? '托住手臂摆好并停稳，待实测值更新后采集。' : '已发送保持指令，请确认托力后再松手。'
+    msg.value = wan.demo.value ? (free ? '模拟卸力中，拖动模型摆好手臂后采集。' : '已恢复模拟保持。') : free ? '托住手臂摆好并停稳，待实测值更新后采集。' : '已发送保持指令，请确认托力后再松手。'
   } catch (err) { msg.value = String(err) }
   finally { busy.value = false }
 }
@@ -204,7 +206,7 @@ async function remove() {
           </div>
           <button
             class="dv-btn dv-btn-sm"
-            :disabled="!wan.controlling.value || !!runningName || !!teaching"
+            :disabled="!!pending || !wan.controlling.value || !!runningName || !!teaching || !!wan.snapshot.value?.nav?.active"
             @click.stop="wan.runAction(item.action.name)"
           >
             <Play :size="12" />
@@ -268,7 +270,7 @@ async function remove() {
       </div>
 
       <div class="row-gap">
-        <button class="dv-btn dv-btn-ok" :disabled="!wan.online.value || busy || !name.trim()" @click="save(true)">
+        <button class="dv-btn dv-btn-ok" :disabled="!!pending || busy || !name.trim()" @click="save(true)">
           <Camera :size="14" /> 采集当前位置并保存
         </button>
         <button
@@ -284,14 +286,14 @@ async function remove() {
         <div class="pose-toolbar">
           <div class="row-gap manual" role="group" aria-label="手动调姿">
             <strong>手动调姿</strong>
-            <button v-for="part in parts" :key="part.id" class="dv-btn" :disabled="!!teaching"
-              :class="{ active: !teaching && activePart === part.id }" :aria-pressed="!teaching && activePart === part.id"
+            <button v-for="part in parts" :key="part.id" class="dv-btn" :disabled="!!pending || !!teaching"
+              :class="{ active: !pending && !teaching && activePart === part.id }" :aria-pressed="!teaching && activePart === part.id"
               @click="activePart = part.id">{{ part.label }}</button>
           </div>
           <div class="row-gap" role="group" aria-label="卸力示教">
             <button v-for="arm in teachArms" :key="arm.key" class="dv-btn"
               :class="teaching & arm.bit ? 'dv-btn-ok' : 'dv-btn-warn'"
-              :disabled="busy || !!runningName || !wan.controlling.value || !wan.config.value?.[arm.key]?.enabled || wan.snapshot.value?.nav?.active"
+              :disabled="!!pending || busy || !!runningName || !wan.controlling.value || !wan.config.value?.[arm.key]?.enabled || wan.snapshot.value?.nav?.active"
               @click="teach(arm)">
               {{ arm.label }}{{ teaching & arm.bit ? '恢复保持' : '卸力示教' }}
             </button>
@@ -299,7 +301,7 @@ async function remove() {
         </div>
         <div v-if="teaching === 3" class="row-gap">
           <button v-for="arm in teachArms" :key="arm.key" class="dv-btn dv-btn-sm"
-            :class="{ active: activePart === arm.key }" @click="activePart = arm.key">{{ arm.label }}实测</button>
+            :class="{ active: activePart === arm.key }" @click="activePart = arm.key">{{ arm.label }}{{ wan.demo.value ? '模拟' : '实测' }}</button>
         </div>
         <HeadPose v-if="activePart === 'head'" />
         <WaistPose v-else-if="activePart === 'waist'" :seconds="moveSeconds" @moved="include.waist = true" />
@@ -329,7 +331,7 @@ async function remove() {
 .pose-toolbar, .pose-toolbar .row-gap { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .pose-toolbar { justify-content: space-between; }
 .manual strong { font-size: 13px; color: var(--text-dim); margin-right: 2px; }
-.teaching .manual { filter: grayscale(1); }
+.manual:has(button:disabled) { filter: grayscale(1); }
 .teaching .pose-controls { padding: 8px; gap: 8px; }
 
 

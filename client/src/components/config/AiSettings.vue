@@ -23,7 +23,7 @@ async function sync(save = false) {
     loaded.value = true
     clearKey.value = false
     key.value = ''
-    if (save) msg.value = '已保存，下一轮对话生效'
+    if (save) msg.value = wan.demo.value ? '演示设置已更新，不会调用接口' : '已保存，下一轮对话生效'
   } catch (err) { msg.value = String(err) }
   finally { busy.value = false }
 }
@@ -53,13 +53,13 @@ watch(() => wan.online.value, online => {
           <option value="doubao">豆包 TTS 3.0</option><option value="deepseek">DeepSeek</option>
         </select>
       </label>
-      <label>接口密钥<input v-model="key" class="dv-input" type="password" autocomplete="new-password"
+      <label v-if="!wan.demo.value">接口密钥<input v-model="key" class="dv-input" type="password" autocomplete="new-password"
         :placeholder="settings.has_key && savedUrl === settings.url ? '留空保留原密钥' : '无鉴权服务可留空'" /></label>
-      <label class="clear"><input type="checkbox" v-model="clearKey" :disabled="!!key || !settings.has_key" />移除保存的密钥</label>
+      <label v-if="!wan.demo.value" class="clear"><input type="checkbox" v-model="clearKey" :disabled="!!key || !settings.has_key" />移除保存的密钥</label>
       <label class="wide">系统提示词<textarea class="dv-input" rows="6" maxlength="2000" v-model="settings.prompt"></textarea></label>
     </fieldset>
     <div class="actions">
-      <button class="dv-btn dv-btn-ok" :disabled="!loaded || !wan.controlling.value || busy">保存到车端</button>
+      <button class="dv-btn dv-btn-ok" :disabled="!loaded || !wan.controlling.value || busy">{{ wan.demo.value ? '保存演示设置' : '保存到车端' }}</button>
       <span v-if="loaded">{{ settings.wake_word ? '唤醒词：' + settings.wake_word : '车端未启用唤醒' }}</span>
       <span role="status">{{ msg }}</span>
     </div>

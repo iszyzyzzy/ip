@@ -9,7 +9,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import frameUrl from '@/assets/robot.glb?url'
 import shellUrl from '../../../model/IP-Shell.glb?url'
 import { type EyeState, loadEyeLayers, mountEyes } from '@/lib/eye-screen'
-import { indices, type ArmSide, type Pose } from '@/lib/pose'
+import { indices, type ArmSide } from '@/lib/joints'
+import type { Pose } from '@/lib/pose'
 
 const props = defineProps<{
   pose: Pose
@@ -18,6 +19,8 @@ const props = defineProps<{
   showFrameSwitch?: boolean
   selected?: number
   disabled?: boolean
+  inactive?: boolean
+  lockedJoints?: boolean[]
 }>()
 const emit = defineEmits<{
   select: [index: number]
@@ -170,7 +173,7 @@ function jointOf(node?: Object3D): string | undefined {
 }
 
 function start(e: PointerEvent, index?: number) {
-  if (e.button !== 0 || !e.isPrimary) return
+  if (props.inactive || e.button !== 0 || !e.isPrimary) return
   const el = canvas.value!
   const rect = el.getBoundingClientRect()
   ray.setFromCamera(new Vector2(2 * (e.clientX - rect.left) / width - 1, 1 - 2 * (e.clientY - rect.top) / height), camera)
@@ -178,7 +181,7 @@ function start(e: PointerEvent, index?: number) {
   if (index == null && armSide() && hit?.startsWith(props.focus!)) index = Number(hit.at(-1))
 
   let update: Gesture
-  if (index != null && !props.disabled) {
+  if (index != null && !props.disabled && !props.lockedJoints?.[index]) {
     emit('select', index)
     const angle = props.pose[props.focus! + index] ?? 0
     const dir = tangent(index)
@@ -205,6 +208,7 @@ function move(e: PointerEvent) {
   if (canvas.value!.hasPointerCapture(e.pointerId)) gesture?.(e.clientX, e.clientY)
 }
 
+watch(() => [props.inactive, props.disabled], () => { gesture = undefined })
 watch(() => props.focus, () => {
   gesture = undefined
   handles.value = []
@@ -312,14 +316,14 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="viewport">
+  <div class="viewport" :class="{ inactive }" :inert="inactive">
     <canvas ref="canvas" aria-label="机器人姿态" title="拖动空白处旋转视角，滚轮缩放"
       @pointerdown.prevent="start($event)" @pointermove="move"
       @lostpointercapture="gesture = undefined" @wheel.prevent="zoom" />
     <button v-for="(h, i) in handles" :key="i" type="button" class="handle"
       :style="{ left: h.x + 'px', top: h.y + 'px', '--line': h.length + 'px', '--angle': h.angle + 'rad' }"
       :class="{ selected: selected === i }"
-      :aria-label="'调整关节 ' + (i + 1)" :disabled="disabled"
+      :aria-label="'调整关节 ' + (i + 1)" :disabled="inactive || disabled || lockedJoints?.[i]"
       @pointerdown.prevent="start($event, i)" @click="emit('select', i)">
       {{ i + 1 }}
     </button>
@@ -344,6 +348,8 @@ onUnmounted(() => {
 }
 canvas { position: absolute; width: 100%; height: 100%; cursor: grab; touch-action: none; }
 canvas:active { cursor: grabbing; }
+.inactive canvas { filter: grayscale(1); opacity: 0.38; }
+.inactive button { display: none; }
 .reset, .handle {
   display: grid;
   place-items: center;

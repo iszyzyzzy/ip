@@ -1,6 +1,6 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { clientConfig } from './settings'
-import type { ChassisMode } from './types'
+import type { ChassisMode, SpeedGear } from './types'
 import { useWanClient } from './wan-client'
 
 // 与 robotd validation 一致的官方几何转向限制。
@@ -12,6 +12,8 @@ const NECK_INTERVAL_MS = 50
 const KEY_STEER_TRAVEL_MS = 400
 
 const mode = ref<ChassisMode>('PARK')
+const demoGear = ref<SpeedGear>('low')
+const speedGear = computed(() => useWanClient().demo.value ? demoGear.value : clientConfig.speed_gear)
 const buttonVector = reactive({ x: 0, y: 0 })
 const keyVector = reactive({ x: 0, y: 0 })
 const padVector = reactive({ x: 0, y: 0 })
@@ -74,7 +76,7 @@ function activeDriveAxis() {
 function computeChassisTarget() {
   const axis = activeDriveAxis()
   const lim = getChassisLimits()
-  const gear = clientConfig.speed_gear ?? 'low'
+  const gear = speedGear.value ?? 'low'
   const gearSpeed = clamp(clientConfig.gear_speeds?.[gear] ?? 0.3, 0.01, lim.speed)
   const yawScale = gear === 'low' ? 0.35 : gear === 'mid' ? 0.65 : 1.0
   let speed = 0
@@ -129,7 +131,7 @@ const headStatus = computed(() => {
   const wan = useWanClient()
   if (wan.state.value?.teaching_mask) return '示教中'
   const neck = wan.state.value?.devices?.neck
-  if (!wan.online.value || !wan.config.value?.neck?.enabled || !neck?.gm6020 || !neck.dm4310) return '无反馈'
+  if (!wan.online.value || wan.backendError.value || wan.stateExpired.value || !wan.config.value?.neck?.enabled || !neck?.gm6020 || !neck.dm4310) return '无反馈'
   const states = [neck.gm6020.state, neck.dm4310.state]
   if (states.includes('故障停止')) return '故障停止'
   if (states.includes('等待使能反馈')) return '等待使能'
@@ -297,6 +299,9 @@ export function useInputController() {
         syncNeckFeedback()
         if (!wan.state.value) {
           mode.value = 'PARK'
+          demoGear.value = 'low'
+          clearTimeout(neckTrailingTimer)
+          neckPose.yaw = neckPose.pitch = neckStick.x = neckStick.y = 0
           stopAllInputs()
         }
         if (wan.state.value?.latched) mode.value = 'PARK'
@@ -346,7 +351,7 @@ export function useInputController() {
   }
 
   return {
-    mode,
+    mode, speedGear, demoGear,
     driveStick: computed(activeDriveAxis),
     canCenterHead, headDisabled, headStatus,
     chassisOutput: computed(() => chassisOutput.value),

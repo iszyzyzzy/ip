@@ -1,3 +1,5 @@
+export type ConfigShortcut = 'presets' | 'sequences' | 'head' | 'navigation'
+
 export type ChassisMode = 'ACKERMANN' | 'CRAB' | 'SPIN' | 'PARK'
 
 export type MotionCurveType = 'SERVO_NATIVE' | 'S_CURVE' | 'S_CURVE_STRONG' | 'CUSTOM'

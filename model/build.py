@@ -590,7 +590,7 @@ def skirt(x, h, d, a):
     return x * tuck, h + fall * (3 * cos(8 * a) + 2 * cos(13 * a) - 17 * split), d * tuck
 
 
-skirt_group = group = joint("skirt", (0, 399, 0), frame)
+skirt_group = group = joint("skirt", (0, 399, 0), waist)
 body(
     "裙里",
     silk,

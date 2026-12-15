@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
+import { computed } from 'vue'
 import { useWanClient } from '@/lib/wan-client'
 import { useInputController } from '@/lib/input-controller'
 import type { EyeState } from '@/lib/eye-screen'
@@ -10,10 +10,10 @@ import PoseView from '@/components/PoseView.vue'
 const props = defineProps<{ eyesFollow?: boolean, eyeSettings?: Record<string, any> | null }>()
 const wan = useWanClient()
 const input = useInputController()
-const { pose, devices } = usePoseFeedback()
-const preview = reactive({ yaw: 0, pitch: 0 })
-const target = computed(() => wan.online.value ? input.neckPose : preview)
-const disabled = computed(() => wan.online.value && input.headDisabled.value)
+const { pose, devices, pending } = usePoseFeedback()
+const waiting = computed(() => pending.value || (pose.value.yaw == null || pose.value.pitch == null ? '等待头部反馈…' : ''))
+const target = computed(() => waiting.value ? { yaw: 0, pitch: 0 } : input.neckPose)
+const disabled = computed(() => !!waiting.value || input.headDisabled.value)
 const axes = [
   { key: 'yaw', label: '偏航', degrees: 80 },
   { key: 'pitch', label: '俯仰', degrees: 20 },
@@ -34,24 +34,11 @@ const eyes = computed<EyeState>(() => {
   const current = devices.value?.eyes
   const draft = wan.online.value ? props.eyeSettings : null
   const config = draft ? { ...draft, simulator: { ...draft.simulator } } : current?.config
-  let renderedPose = current?.renderedPose
-  if (props.eyesFollow && !wan.online.value) {
-    const eye = {
-      gazeX: stickValue(target.value.yaw, 0) * 0.6,
-      gazeY: stickValue(target.value.pitch, 1) * -0.6,
-      openness: 1,
-    }
-    renderedPose = { left: eye, right: eye }
-  }
-  return { config, renderedPose, expression: current?.expression }
+  return { config, renderedPose: current?.renderedPose, expression: current?.expression }
 })
 
 function stick(x: number, y: number) {
-  if (wan.online.value) input.setNeckStick(x, y, props.eyesFollow)
-  else {
-    preview.yaw = -x * limits.value[0].high
-    preview.pitch = -y * limits.value[1].high
-  }
+  if (!disabled.value) input.setNeckStick(x, y, props.eyesFollow)
 }
 
 function look(yaw: number, pitch: number) {
@@ -72,8 +59,8 @@ function degrees(rad: number) {
 <template>
   <div class="head-editor">
     <div class="head-stage">
-      <PoseView focus="head" :eyes="eyes" :pose="{ ...pose, ...target }" :disabled="disabled" @look="look" />
-      <JoystickPad :size="144" :spring="false" :disabled="disabled" :disabled-label="input.headStatus.value"
+      <PoseView focus="head" :inactive="!!waiting" :eyes="eyes" :pose="{ ...pose, ...target }" :disabled="disabled" @look="look" />
+      <JoystickPad :size="144" :spring="false" :disabled="disabled" :disabled-label="waiting || input.headStatus.value"
         :model-x="stickValue(target.yaw, 0)" :model-y="stickValue(target.pitch, 1)"
         top-label="抬头" @change="stick" />
     </div>
@@ -82,13 +69,13 @@ function degrees(rad: number) {
       <input type="range" :aria-label="axis.label" :disabled="disabled"
         :min="axis.low" :max="axis.high" step="any" :value="target[axis.key]"
         @input="slide(axis.key, $event)" />
-      <strong class="mono">{{ degrees(target[axis.key]) }}</strong>
+      <strong class="mono">{{ waiting ? '—' : degrees(target[axis.key]) }}</strong>
       <span class="mono">{{ degrees(pose[axis.key]) }}</span>
     </div>
     <div class="actions">
-      <button class="dv-btn dv-btn-sm" :disabled="wan.online.value && !input.canCenterHead.value"
-        @click="wan.online.value ? input.centerHead(eyesFollow) : look(0, 0)">头部回中</button>
-      <span>{{ wan.online.value ? '目标 / 实测' : '离线试摆' }}</span>
+      <button class="dv-btn dv-btn-sm" :disabled="!!pending || !input.canCenterHead.value"
+        @click="input.centerHead(eyesFollow)">头部回中</button>
+      <span>{{ waiting || (wan.demo.value ? '目标 / 模拟' : '目标 / 实测') }}</span>
     </div>
   </div>
 </template>

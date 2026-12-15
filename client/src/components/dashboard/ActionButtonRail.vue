@@ -7,7 +7,7 @@ const wan = useWanClient()
 
 const activeActions = computed(() => wan.actions.value.filter(r => !r.deleted))
 const runningName = computed(() => wan.state.value?.action || '')
-const canRun = computed(() => wan.controlling.value && !runningName.value)
+const canRun = computed(() => wan.controlling.value && !wan.stateExpired.value && !runningName.value && !wan.state.value?.teaching_mask && !wan.snapshot.value?.nav?.active)
 function triggerAction(name: string) {
   wan.runAction(name).catch(err => {
     wan.errorMessage.value = String((err as Error).message || err)

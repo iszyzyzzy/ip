@@ -188,7 +188,7 @@ const eyeSliders = [
       <HeadPose :eyes-follow="eyesFollow" :eye-settings="dirty ? draft : null" />
 
       <label class="switch-row">
-        <input v-model="eyesFollow" type="checkbox" /> 眼屏注视跟随头部调节
+        <input v-model="eyesFollow" :disabled="!wan.online.value || wan.stateExpired.value" type="checkbox" /> 眼屏注视跟随头部调节
       </label>
 
       <div class="btn-grid-3">
@@ -197,7 +197,7 @@ const eyeSliders = [
         <button class="dv-btn dv-btn-sm" :disabled="!wan.controlling.value" @click="blink(true, false)">眨左眼</button>
       </div>
 
-      <button class="dv-btn dv-btn-warn" :disabled="!wan.controlling.value || !!wan.state.value?.teaching_mask || !wan.config.value?.neck?.enabled" @click="zeroNeck">
+      <button class="dv-btn dv-btn-warn" :disabled="!wan.controlling.value || wan.stateExpired.value || !!wan.state.value?.teaching_mask || !wan.config.value?.neck?.enabled" @click="zeroNeck">
         设为运行时零点
       </button>
     </section>
@@ -220,7 +220,7 @@ const eyeSliders = [
               { v: 'IFACIALMOCAP', l: '手机面捕' },
               { v: 'SIMULATOR', l: '定睛注视' },
             ]"
-            :key="m.v"
+            :key="m.v" :disabled="wan.demo.value && m.v === 'IFACIALMOCAP'"
             class="dv-btn dv-btn-sm"
             :class="{ active: draft.mode === m.v }"
             @click="draft.mode = m.v; changed()"
@@ -330,7 +330,7 @@ const eyeSliders = [
         <div class="btn-grid-2">
           <button class="dv-btn" :disabled="saving" @click="resetEyes">重新载入</button>
           <button class="dv-btn dv-btn-ok" :disabled="!wan.online.value || saving" @click="applyEyes(false)">
-            {{ saving ? '保存中…' : '保存参数到车端' }}
+            {{ saving ? '保存中…' : wan.demo.value ? '保存本次参数' : '保存参数到车端' }}
           </button>
         </div>
       </template>

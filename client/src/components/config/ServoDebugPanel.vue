@@ -3,13 +3,14 @@ import { computed, reactive, ref, watch } from 'vue'
 import { Sliders } from 'lucide-vue-next'
 import { useWanClient } from '@/lib/wan-client'
 import PoseView from '@/components/PoseView.vue'
-import { previewJoints, pwmLimits, toPwm, toRadians, usePoseFeedback, type ArmSide, type Joint } from '@/lib/pose'
+import { previewJoints, pwmLimits, toPwm, toRadians, type ArmSide, type Joint } from '@/lib/joints'
+import { usePoseFeedback } from '@/lib/pose'
 
 const props = defineProps<{ arm?: ArmSide }>()
 const wan = useWanClient()
 const selectedSide = ref<ArmSide>('left_arm')
 const side = computed(() => props.arm ?? selectedSide.value)
-const { pose, devices } = usePoseFeedback()
+const { pose, devices, pending } = usePoseFeedback()
 const teaching = computed(() => !!wan.state.value?.teaching_mask)
 watch(teaching, () => { drafts.value = {}; calOpen.value = null })
 const drafts = ref<Record<string, number>>({})
@@ -34,17 +35,22 @@ function armRows(arm: ArmSide) {
     const key = arm + index
     const feedback = devices.value?.[arm]?.[index]
     const fresh = !feedback?.error && Number.isFinite(feedback?.pwm)
-    const canMove = !teaching.value && fresh && config?.enabled && wan.controlling.value && !sending.value
+    const ready = !!config?.enabled && fresh
+    const canMove = !teaching.value && ready && wan.controlling.value && !wan.state.value?.action && !sending.value
     const pwm = drafts.value[key] ?? (fresh ? feedback.pwm : joint.center_pwm)
     // 标定时需要在旧限位之外寻找端点，其余调姿只用已标定的行程。
     const limits = side.value === arm && calOpen.value === index ? { low: 500, high: 2500 } : pwmLimits(joint)
     const valid = Number.isInteger(pwm) && pwm >= limits.low && pwm <= limits.high
     const angle = toRadians(joint, valid ? pwm : fresh ? feedback.pwm : joint.center_pwm)
-    return { index, key, joint, feedback, fresh, canMove, pwm, valid, angle, ...limits }
+    return { index, key, joint, feedback, fresh, ready, canMove, pwm, valid, angle, ...limits }
   })
 }
 
 const rows = computed(() => armRows(side.value))
+const waiting = computed(() => pending.value || (!armConfig.value?.enabled ? '本臂未启用'
+  : !rows.value.some(row => row.ready) ? '等待手臂反馈…' : ''))
+const demoTeach = computed(() => wan.demo.value && wan.controlling.value &&
+  !!((wan.state.value?.teaching_mask ?? 0) & (side.value === 'left_arm' ? 1 : 2)))
 const target = computed(() => {
   const angles = { ...pose.value }
   const other = side.value === 'left_arm' ? 'right_arm' : 'left_arm'
@@ -57,8 +63,7 @@ watch(side, () => {
   calOpen.value = null
   msg.value = ''
 })
-watch([wan.online, wan.configRevision], () => { drafts.value = {} })
-watch(wan.online, () => { calOpen.value = null })
+watch([pending, wan.configRevision], () => { drafts.value = {}; calOpen.value = null })
 
 function resetDrafts() {
   for (const row of rows.value) delete drafts.value[row.key]
@@ -71,7 +76,9 @@ function adjust(index: number, pwm: number) {
 }
 
 function drag(index: number, radians: number) {
-  adjust(index, toPwm(rows.value[index].joint, radians))
+  if (!rows.value[index].ready) return
+  if (demoTeach.value) wan.teachDemoJoint(side.value, index, radians)
+  else if (!teaching.value) adjust(index, toPwm(rows.value[index].joint, radians))
 }
 
 async function move(index: number, value: number, restoreHold = false) {
@@ -126,7 +133,7 @@ const calError = computed(() => {
 })
 
 async function saveCalibration() {
-  if (calOpen.value == null || calError.value || calSaving.value || !wan.config.value) return
+  if (calOpen.value == null || !rows.value[calOpen.value]?.canMove || calError.value || calSaving.value || !wan.config.value) return
   calSaving.value = true
   msg.value = ''
   try {
@@ -157,42 +164,43 @@ async function saveCalibration() {
         <button class="dv-btn" :class="{ active: side === 'left_arm' }" @click="selectedSide = 'left_arm'">左臂 · U2</button>
         <button class="dv-btn" :class="{ active: side === 'right_arm' }" @click="selectedSide = 'right_arm'">右臂 · U3</button>
       </div>
-      <span v-if="!armConfig" class="hint">{{ wan.online.value ? '等待车端配置' : '离线试摆 · 270° 舵机' }}</span>
-      <span v-else-if="!armConfig.enabled" class="hint">未启用 · 仅预览</span>
+      <span v-if="waiting" class="hint">{{ waiting }}</span>
       <span v-else-if="!wan.controlling.value" class="hint">仅预览</span>
-      <button class="dv-btn dv-btn-sm" @click="resetDrafts">{{ armConfig ? '本臂跟随反馈' : '重置本臂' }}</button>
+      <button class="dv-btn dv-btn-sm" :disabled="!!waiting" @click="resetDrafts">本臂跟随反馈</button>
     </div>
     <div v-if="teaching && !arm" class="msg-banner">手动示教中 · 请托住手臂，在动作预设与示教页采集或恢复保持。</div>
     <div v-if="msg" class="msg-banner">{{ msg }}</div>
     <div class="editor" :class="{ teaching }">
       <section class="preview dv-card">
         <div class="dv-section-title">
-          <span>{{ teaching ? (side === 'left_arm' ? '左臂实测' : '右臂实测') : '目标姿态' }}</span>
-          <span v-if="!teaching || rows[selected].fresh" class="angle mono">J{{ selected + 1 }} · {{ (rows[selected].angle * 180 / Math.PI).toFixed(1) }}°</span>
+          <span>{{ teaching ? (side === 'left_arm' ? '左臂' : '右臂') + (demoTeach ? '模拟' : '实测') : '目标姿态' }}</span>
+          <span v-if="rows[selected].ready" class="angle mono">J{{ selected + 1 }} · {{ (rows[selected].angle * 180 / Math.PI).toFixed(1) }}°</span>
         </div>
-        <PoseView :pose="teaching ? pose : target" :disabled="teaching" :eyes="devices?.eyes" :focus="side" :selected="selected" @select="selected = $event" @joint="drag" />
-        <div v-if="!teaching" class="hint">{{ wan.controlling.value ? '滑条松手即发送；拖模型试摆后点「移动」' : '拖动臂段或编号试摆，拖空白处旋转视角' }}</div>
+        <PoseView :pose="teaching ? pose : target" :inactive="!!waiting" :disabled="teaching && !demoTeach"
+          :locked-joints="rows.map(row => !row.ready)" :eyes="devices?.eyes" :focus="side" :selected="selected" @select="selected = $event" @joint="drag" />
+        <div v-if="demoTeach" class="hint">拖动手臂或编号模拟手摆，再采集位置</div>
+        <div v-else-if="!teaching && !waiting" class="hint">{{ wan.controlling.value ? '滑条松手即发送；拖模型试摆后点「移动」' : '拖动臂段或编号试摆，拖空白处旋转视角' }}</div>
       </section>
       <div class="joints-grid">
         <div v-for="row in rows" :key="row.key" class="dv-card joint-card"
-          :class="{ selected: selected === row.index }"
+          :class="{ selected: selected === row.index && row.ready, unavailable: !row.ready }"
           @pointerdown="selected = row.index" @focusin="selected = row.index">
           <div class="joint-heading">
             <strong>J{{ row.index + 1 }} · {{ labels[row.index] }}</strong>
-            <span class="hint">ID {{ row.joint.id }}</span>
-            <span v-if="!teaching || row.fresh" class="mono angle">{{ (row.angle * 180 / Math.PI).toFixed(1) }}°</span>
+            <span v-if="armConfig" class="hint">ID {{ row.joint.id }}</span>
+            <span v-if="row.ready" class="mono angle">{{ (row.angle * 180 / Math.PI).toFixed(1) }}°</span>
             <span v-if="armConfig" class="feedback" :class="{ 'ok-txt': row.fresh }">
-              {{ row.fresh ? '实测 ' + row.feedback.pwm : (row.feedback?.error || '无反馈') }}
+              {{ row.fresh ? (wan.demo.value ? '模拟 ' : '实测 ') + row.feedback.pwm : (row.feedback?.error || '无反馈') }}
             </span>
           </div>
           <input v-if="!teaching" type="range" :min="row.low" :max="row.high" step="1" class="pwm-slider"
-            :aria-label="labels[row.index]" :value="row.pwm" :disabled="sending"
+            :aria-label="labels[row.index]" :value="row.pwm" :disabled="!row.ready || sending"
             @input="adjust(row.index, ($event.target as HTMLInputElement).valueAsNumber)"
             @change="move(row.index, ($event.target as HTMLInputElement).valueAsNumber)" />
-          <div v-if="!teaching" class="ctrl-row">
+          <fieldset v-if="!teaching" class="ctrl-row" :disabled="!row.ready">
             <button class="dv-btn dv-btn-sm" :disabled="sending || !row.valid" @click="nudge(row.index, -10)">-10</button>
             <input type="number" :min="row.low" :max="row.high" class="dv-input mono pwm-num"
-              :aria-label="labels[row.index] + ' PWM'" :value="Number.isFinite(row.pwm) ? row.pwm : ''"
+              :aria-label="labels[row.index] + ' PWM'" :value="row.ready && Number.isFinite(row.pwm) ? row.pwm : ''"
               @input="drafts[row.key] = ($event.target as HTMLInputElement).valueAsNumber" />
             <button class="dv-btn dv-btn-sm" :disabled="sending || !row.valid" @click="nudge(row.index, 10)">+10</button>
             <button class="dv-btn dv-btn-sm dv-btn-ok" :disabled="!row.canMove || !row.valid" @click="move(row.index, row.pwm)">移动</button>
@@ -202,9 +210,9 @@ async function saveCalibration() {
               @click="calOpen === row.index ? (calOpen = null) : openCalibration(row.index)">
               <Sliders :size="12" /> 标定范围
             </button>
-          </div>
+          </fieldset>
 
-          <div v-if="calOpen === row.index" class="cal-box">
+          <div v-if="row.ready && calOpen === row.index" class="cal-box">
             <div class="cal-row" v-for="f in [
               { k: 'low', label: '最小读数' },
               { k: 'zero', label: '零位读数' },
@@ -286,7 +294,9 @@ async function saveCalibration() {
 .selected .angle, .preview .angle { color: #ffc369; }
 .ok-txt { color: #7effcf; }
 .pwm-slider { width: 100%; margin: 0; accent-color: var(--cyan); cursor: pointer; }
-.ctrl-row { gap: 6px; }
+.ctrl-row { border: 0; min-width: 0; padding: 0; margin: 0; gap: 6px; }
+.unavailable { filter: grayscale(1); opacity: .58; }
+.pwm-slider:disabled { cursor: default; }
 .pwm-num:invalid { border-color: var(--warn); }
 .pwm-num { flex: 1; min-width: 62px; text-align: center; padding: 4px; }
 @container (max-width: 795px) {

@@ -1,4 +1,5 @@
-import { computed, readonly, ref, shallowRef } from 'vue'
+import { computed, readonly, ref, shallowRef, watch } from 'vue'
+import { DemoSession } from './demo'
 import { clientConfig, loadClientConfig } from './settings'
 import {
   connectSignal,
@@ -19,7 +20,7 @@ import type {
   StateSnapshot,
 } from './types'
 
-type ConnectionPhase = 'idle' | 'signaling' | 'negotiating' | 'connected' | 'error'
+type ConnectionPhase = 'demo' | 'idle' | 'signaling' | 'negotiating' | 'connected' | 'error'
 
 const LEASE_TTL_MS = 5000
 const RENEW_INTERVAL_MS = 1200
@@ -55,6 +56,14 @@ const micAvailable = ref(false)
 const remoteVideoStream = shallowRef<MediaStream | null>(null)
 const remoteAudioStream = shallowRef<MediaStream | null>(null)
 const lastStateAt = ref(0)
+const stateExpired = ref(false)
+watch(lastStateAt, (at, _, cleanup) => {
+  stateExpired.value = false
+  if (!at || phase.value === 'demo') return
+  const timer = window.setTimeout(() => { stateExpired.value = true }, 2000)
+  cleanup(() => clearTimeout(timer))
+})
+let demo: DemoSession | undefined
 const lastVideoFrameAt = ref(0)
 const videoFrozen = ref(false)
 const rtcStats = ref<RtcStatsSummary>({
@@ -254,6 +263,11 @@ function teardownRtc(reason = '已断开连接') {
   activeSid.value = ''
   snapshot.value = null
   state.value = null
+  lastStateAt.value = 0
+  config.value = null
+  configRevision.value = ''
+  actions.value = []
+  sounds.value = []
   backendError.value = null
   lastStateSeq = 0
   videoFrozen.value = false
@@ -365,6 +379,12 @@ async function rpc<T = any>(
   params: Record<string, unknown> = {},
   channelOverride?: RTCDataChannel | null,
 ): Promise<T> {
+  if (demo) {
+    if (LEASE_METHODS.has(method) && !epoch.value && method !== 'release') throw new Error('请先取得演示控制权')
+    const result = demo.call(method, params)
+    demo.sync()
+    return result
+  }
   const ch = channelOverride ?? rpcChannel
   if (!ch || ch.readyState !== 'open') {
     throw new Error('控制通道未就绪')
@@ -433,6 +453,7 @@ async function loadSounds() {
 }
 
 async function refreshRobots() {
+  if (demo) return []
   await loadClientConfig()
   ensureSignalBridge()
   if (!signalOnline.value) {
@@ -444,7 +465,7 @@ async function refreshRobots() {
 }
 
 async function connect(retry = false) {
-  if (busy.value) return
+  if (demo || busy.value) return
   if (!retry) { clearTimeout(retryTimer); retryTimer = 0; reconnecting.value = false; resumeControl = true }
   busy.value = true
   errorMessage.value = ''
@@ -613,7 +634,33 @@ async function connect(retry = false) {
   }
 }
 
+function startDemo() {
+  if (busy.value || reconnecting.value || activeSid.value || pc || demo) return
+  keepSession = false
+  teardownRtc('离线演示')
+  if (signalOnline.value) void disconnectSignal()
+  phase.value = 'demo'
+  errorMessage.value = ''
+  demo = new DemoSession(snap => {
+    snapshot.value = snap
+    state.value = snap.state!
+    lastStateAt.value = Date.now()
+  })
+  epoch.value = 'demo'
+  demo.sync()
+  void loadConfig()
+  void loadActions()
+  void loadSounds()
+}
+
 async function disconnect() {
+  if (demo) {
+    demo.close()
+    demo = undefined
+    errorMessage.value = ''
+    teardownRtc('未连接车辆')
+    return
+  }
   keepSession = false
   reconnecting.value = false
   clearTimeout(retryTimer); retryTimer = 0
@@ -639,6 +686,7 @@ async function acquire(auto = false) {
       clear_latch: auto ? false : !!state.value?.latched,
     })
     epoch.value = res.epoch
+    if (demo) return
     epochGraceUntil = Date.now() + 800
     driveSeq = 0
     armSeq = 0
@@ -693,6 +741,7 @@ function sendDrive(chassis: {
   yaw_rate_rad_s: number
 }) {
   if (snapshot.value?.nav?.active || state.value?.teaching_mask) return
+  if (demo) return demo.setDrive(chassis)
   if (!epoch.value || !driveChannel || driveChannel.readyState !== 'open') return
   driveSeq += 1
   try {
@@ -793,7 +842,11 @@ export function useWanClient() {
     sounds: computed(() => sounds.value),
     epoch: readonly(epoch),
     controlling: computed(() => !!epoch.value),
-    online: computed(() => phase.value === 'connected'),
+    online: computed(() => phase.value === 'connected' || phase.value === 'demo'),
+    demo: computed(() => phase.value === 'demo'),
+    stateExpired: readonly(stateExpired),
+    startDemo,
+    teachDemoJoint: (side: 'left_arm' | 'right_arm', index: number, rad: number) => demo?.teach(side, index, rad),
     busy: computed(() => busy.value || leaseBusy.value),
     talking: readonly(talking),
     openRescueChannel() {

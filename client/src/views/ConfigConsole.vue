@@ -26,12 +26,15 @@ import PresetManager from '@/components/config/PresetManager.vue'
 import SequenceEditor from '@/components/config/SequenceEditor.vue'
 import ServoDebugPanel from '@/components/config/ServoDebugPanel.vue'
 import { useWanClient } from '@/lib/wan-client'
+import type { ConfigShortcut } from '@/lib/types'
 
 const emit = defineEmits<{ back: [] }>()
 const wan = useWanClient()
 
-type SectionId = 'navigation' | 'ai' | 'connection' | 'presets' | 'sequences' | 'servo' | 'head' | 'gamepad' | 'diagnostics'
-const section = ref<SectionId>(wan.state.value?.teaching_mask ? 'presets' : wan.snapshot.value?.nav?.active ? 'navigation' : 'connection')
+type SectionId = ConfigShortcut | 'ai' | 'connection' | 'servo' | 'gamepad' | 'diagnostics'
+const section = ref<SectionId>(wan.demo.value || wan.state.value?.teaching_mask ? 'presets' : wan.snapshot.value?.nav?.active ? 'navigation' : 'connection')
+
+defineExpose({ openSection(id: ConfigShortcut) { section.value = id } })
 
 const navItems: { id: SectionId, label: string, icon: any }[] = [
   { id: 'connection', label: '连接与系统设置', icon: PlugZap },
@@ -61,7 +64,8 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
       </div>
 
       <div class="header-right">
-        <span class="dv-pill mono" :class="wan.online.value ? 'ok' : 'warn'">
+        <span v-if="wan.demo.value" class="dv-pill warn">离线演示 · 仅本次有效</span>
+        <span v-else class="dv-pill mono" :class="wan.online.value ? 'ok' : 'warn'">
           {{ wan.online.value ? 'WebRTC 在线' : wan.statusMessage.value }}
         </span>
         <button
@@ -96,7 +100,8 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
               v-for="item in navItems"
               :key="item.id"
               class="dv-btn nav-item"
-              :disabled="item.id === 'servo' && !!wan.state.value?.teaching_mask"
+              :disabled="(item.id === 'servo' && !!wan.state.value?.teaching_mask) ||
+                (wan.demo.value && (item.id === 'connection' || item.id === 'gamepad'))"
               :class="{ active: section === item.id }"
               @click="section = item.id"
             >
