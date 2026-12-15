@@ -65,6 +65,7 @@ export interface RobotState {
   stopped: boolean
   latched: boolean
   owner: string
+  teaching_mask?: number
   lease_remaining_ms: number
   action: string
   fault: string
@@ -76,6 +77,13 @@ export interface RobotState {
 export interface StateSnapshot {
   seq: number
   epoch: string
+  arm_stream?: { tick: number, dropped: number, error: string }
+  nav?: {
+    active: boolean
+    connected: boolean
+    pose?: { position: { x: number, y: number }, angle: number }
+    work?: { mapName: string, robotNavDetailStatusText: string, robotNavActionStatusText: string }
+  }
   dropped_drive: number
   video: MediaPhase
   mic: MediaPhase

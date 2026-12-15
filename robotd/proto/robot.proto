@@ -69,7 +69,13 @@ message Targets {
   ServoTarget servo = 7;
   optional eyes.v1.Expression eye_expression = 8;
 }
-message TargetRequest { string token = 1; Targets targets = 2; }
+// 示教只允许显式切换，不能编入动作或预设。
+message ArmTeaching { bool right_arm = 1; bool free = 2; }
+message TargetRequest {
+  string token = 1;
+  Targets targets = 2;
+  ArmTeaching teaching = 3;
+}
 message StopRequest { bool latch = 1; }
 message ZeroRequest { string token = 1; uint32 mask = 2; }
 message WatchRequest { uint32 interval_ms = 1; }
@@ -87,6 +93,7 @@ message RobotState {
   google.protobuf.Struct devices = 11;
   AudioStatus audio = 12;
   NetworkStatus network = 13;
+  uint32 teaching_mask = 14; // bit0 左臂，bit1 右臂，需显式恢复保持
 }
 message NetworkStatus {
   string kind = 1; // "wifi" | "cellular" | "ethernet" | "offline" | "unknown"

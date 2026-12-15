@@ -25,3 +25,5 @@ client/dist/
 client/src-tauri/target/
 
 .history/
+/robot_voice/dialogue.json
+/robot_voice/dialogue.tmp

@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import VoiceDialog from "./VoiceDialog.vue"
 import SpeakerPanel from "./SpeakerPanel.vue"
 import { computed } from 'vue'
 import {
@@ -226,11 +225,10 @@ function onStopClick() {
           </div>
         </div>
 
-        <VoiceDialog />
         <SpeakerPanel class="deck-group sound-group" />
         <div class="corner-config">
           <button class="dv-btn dv-btn-sm config-btn" title="打开配置后台" @click="emit('openConfig')">
-            <Settings :size="14" /> 配置
+            <Settings :size="14" /> {{ wan.state.value?.teaching_mask ? '示教中' : wan.snapshot.value?.nav?.active ? '导航中' : '配置' }}
           </button>
         </div>
       </div>

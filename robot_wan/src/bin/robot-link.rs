@@ -1,5 +1,7 @@
 #[path = "robot_link/voice_channel.rs"]
 mod voice_channel;
+#[path = "robot_link/rescue.rs"]
+mod rescue;
 use std::{
     sync::{Arc, Mutex, atomic::Ordering},
     time::Duration,
@@ -114,7 +116,17 @@ async fn commands(
             "set_gamepad" => gamepad.set_binding(&control.robot, &params).await,
             _ => control.call(method, params, generation).await,
         };
-        let _ = channel.send_text(answer(&msg["id"], result)).await;
+        // 地图 PNG 可能超过 SCTP 单条消息上限，分片只传 base64。
+        if method == "nav_query" && msg["params"]["op"] == "image"
+            && let Ok(Value::String(png)) = &result {
+            for part in png.as_bytes().chunks(24000) {
+                let packet = json!({"type":"map_chunk","id":msg["id"],"data":String::from_utf8_lossy(part)});
+                if channel.send_text(packet.to_string()).await.is_err() { break; }
+            }
+            let _ = channel.send_text(answer(&msg["id"], Ok(json!({"length":png.len()})))).await;
+        } else {
+            let _ = channel.send_text(answer(&msg["id"], result)).await;
+        }
     }
 }
 
@@ -141,7 +153,7 @@ async fn push_state(
         let state = control.robot.call("get_state", json!({})).await;
         let (epoch, dropped) = control.snapshot();
         seq += 1;
-        let mut message = json!({"seq":seq,"epoch":epoch,"dropped_drive":dropped,
+        let mut message = json!({"nav":control.nav.snapshot(),"arm_stream":control.arm_status(),"seq":seq,"epoch":epoch,"dropped_drive":dropped,
             "video":*video.borrow(),"mic":*mic.borrow(),"talk":talk.borrow().clone()});
         match state {
             Ok(state) => message["state"] = state,
@@ -233,7 +245,24 @@ impl Session {
         let (mic_state, mic_rx) = watch::channel("inactive");
         let (rpc, rpc_rx) = mpsc::channel(16);
         let (stop, stop_rx) = mpsc::channel(1);
+        let arms = control.clone();
+        let arm_rx = control.arms.subscribe();
+        let nav = control.clone();
+        let monitor = control.clone();
         let mut tasks = vec![
+            tokio::spawn(async move { arms.arm_loop(arm_rx).await }),
+            tokio::spawn(async move { nav.nav.listen().await }),
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    if !monitor.nav.active() { continue; }
+                    let state = monitor.robot.call("get_state", json!({})).await;
+                    if !state.is_ok_and(|s| s["owner"] == "wan/desktop" && s["lease_remaining_ms"].as_u64().unwrap_or(0) > 0)
+                        && let Err(e) = monitor.nav.cancel().await {
+                        eprintln!("失去控制权，导航停止未确认：{e}");
+                    }
+                }
+            }),
             drive_task,
             tokio::spawn(commands(
                 rpc_rx,
@@ -386,6 +415,10 @@ impl Session {
             let talk = talk_state.clone();
             Box::pin(async move {
                 let label = channel.label();
+                if label == "ssh.v1" {
+                    rescue::attach(channel);
+                    return;
+                }
                 if label == "voice.v1" {
                     voice_channel::attach(channel, control.robot.clone()).await;
                     return;
@@ -394,7 +427,7 @@ impl Session {
                     tokio::spawn(push_state(control, channel, video, mic, talk));
                     return;
                 }
-                if !matches!(label, "drive.v1" | "stop.v1" | "rpc.v1") {
+                if !matches!(label, "arm.v1" | "drive.v1" | "stop.v1" | "rpc.v1") {
                     return;
                 }
                 let weak = Arc::downgrade(&channel);
@@ -418,6 +451,7 @@ impl Session {
                         };
                         match channel.label() {
                             "drive.v1" => control.offer_drive(msg),
+                            "arm.v1" => control.offer_arms(msg),
                             "stop.v1" => {
                                 let _ = stop.try_send((channel, msg, control.generation()));
                             }

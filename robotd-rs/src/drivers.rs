@@ -17,6 +17,7 @@ use tonic::transport::{Channel, Endpoint};
 pub trait Devices: Send {
     fn begin(&mut self) -> Result<()>;
     fn apply(&mut self, t: &pb::Targets) -> Result<()>;
+    fn teach(&mut self, index: usize, free: bool) -> Result<()>;
     fn configure_eyes(&mut self, settings: &Value, connect_tracking: bool) -> Result<()>;
     fn release_control(&mut self) -> Result<()>;
     fn stop(&mut self) -> Result<()>;
@@ -47,6 +48,10 @@ impl Devices for Simulated {
     }
     fn apply(&mut self, t: &pb::Targets) -> Result<()> {
         self.record("targets", serde_json::to_value(t)?);
+        Ok(())
+    }
+    fn teach(&mut self, index: usize, free: bool) -> Result<()> {
+        self.record("teach", json!({"arm":index, "free":free}));
         Ok(())
     }
     fn configure_eyes(&mut self, settings: &Value, connect_tracking: bool) -> Result<()> {
@@ -807,6 +812,24 @@ impl Hardware {
     }
 }
 impl Devices for Hardware {
+    fn teach(&mut self, i: usize, free: bool) -> Result<()> {
+        if self.arms[i].is_none() {
+            return Err(self.unavailable(ARM_NAMES[i]));
+        }
+        let cmd = if free { "PULK" } else { "PULR" };
+        self.finish_arm_pending(i)
+            .and_then(|arm| {
+                for index in 0..4 {
+                    let id = arm.cfg.joints[index].id;
+                    arm.send(format!("#{id:03}{cmd}!").as_bytes())?;
+                }
+                Ok(())
+            })
+            .map_err(|e| self.arm_failed(i, e))?;
+        // 采集必须等卸力后的新位置，不能沿用松手前的反馈。
+        self.state[ARM_NAMES[i]] = json!({"online":true});
+        Ok(())
+    }
     fn begin(&mut self) -> Result<()> {
         if self.channel_ready[0]
             && let Err(e) = self.can(0x421, &[1])

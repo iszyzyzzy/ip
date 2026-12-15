@@ -16,6 +16,9 @@ impl Devices for FaultyDevices {
         }
         Ok(())
     }
+    fn teach(&mut self, _: usize, _: bool) -> Result<()> {
+        Ok(())
+    }
     fn configure_eyes(&mut self, _: &Value, _: bool) -> Result<()> {
         Ok(())
     }
@@ -128,6 +131,7 @@ async fn clear_latch_recovers_after_io_fault() {
 
     let err = expect_err(e.process(Op::Targets(pb::TargetRequest {
         token: lease.token,
+        teaching: None,
         targets: Some(pb::Targets {
             neck: Some(pb::NeckTarget {
                 yaw_rad: Some(0.1),
@@ -394,4 +398,29 @@ async fn hub_snapshot_includes_simulated_network_status() {
     assert_eq!(net.rssi_dbm, Some(-55));
     assert!(net.updated_at_ms > 0);
     hub.shutdown().await;
+}
+
+#[tokio::test]
+async fn teaching_blocks_motion_until_explicit_hold() {
+    let mut e = new_test_engine();
+    e.cfg.left_arm.enabled = true;
+    let Reply::Lease(lease) = e.process(Op::Acquire(pb::AcquireRequest {
+        owner: "示教测试".into(), ttl_ms: 3000, clear_latch: false,
+    })).unwrap() else { panic!("缺少租约") };
+    let teach = |free| Op::Targets(pb::TargetRequest {
+        token: lease.token.clone(), targets: None,
+        teaching: Some(pb::ArmTeaching { right_arm: false, free }),
+    });
+    let motion = || Op::Targets(pb::TargetRequest {
+        token: lease.token.clone(), teaching: None,
+        targets: Some(pb::Targets {
+            left_arm: Some(pb::ArmTarget { joint_rad: vec![0.0; 4], duration_ms: 60 }),
+            ..Default::default()
+        }),
+    });
+    e.process(teach(true)).unwrap();
+    assert_eq!(e.teaching_mask, 1);
+    assert_eq!(expect_err(e.process(motion())).code(), tonic::Code::FailedPrecondition);
+    e.process(teach(false)).unwrap();
+    e.process(motion()).unwrap();
 }

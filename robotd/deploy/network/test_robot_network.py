@@ -26,6 +26,14 @@ VALID = b'''network:
 
 
 class WifiAuthRecoveryTest(unittest.TestCase):
+    def test_navigation_link_is_not_a_recovery_lan(self):
+        with patch.object(network, 'command') as cmd:
+            for address, expected in [('10.7.5.98', False), ('192.168.1.108', True)]:
+                info = [{'addr_info': [{'scope': 'global', 'local': address}]}]
+                cmd.side_effect = [subprocess.CompletedProcess([], 0, '100'),
+                                   subprocess.CompletedProcess([], 0, json.dumps(info))]
+                self.assertEqual(network.has_address('eth0'), expected)
+
     def test_venue_restores_device_autoconnect_without_forcing_a_profile(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

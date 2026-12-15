@@ -2,6 +2,8 @@
 import { ref } from 'vue'
 import {
   Activity,
+  Navigation,
+  MessagesSquare,
   ArrowLeft,
   Camera,
   Eye,
@@ -14,6 +16,8 @@ import {
   Sliders,
   Unlock,
 } from 'lucide-vue-next'
+import AiSettings from '@/components/config/AiSettings.vue'
+import NavigationPanel from '@/components/config/NavigationPanel.vue'
 import ConnectionConfig from '@/components/config/ConnectionConfig.vue'
 import DiagnosticsPanel from '@/components/config/DiagnosticsPanel.vue'
 import GamepadBindingPanel from '@/components/config/GamepadBindingPanel.vue'
@@ -26,12 +30,14 @@ import { useWanClient } from '@/lib/wan-client'
 const emit = defineEmits<{ back: [] }>()
 const wan = useWanClient()
 
-type SectionId = 'connection' | 'presets' | 'sequences' | 'servo' | 'head' | 'gamepad' | 'diagnostics'
-const section = ref<SectionId>('connection')
+type SectionId = 'navigation' | 'ai' | 'connection' | 'presets' | 'sequences' | 'servo' | 'head' | 'gamepad' | 'diagnostics'
+const section = ref<SectionId>(wan.state.value?.teaching_mask ? 'presets' : wan.snapshot.value?.nav?.active ? 'navigation' : 'connection')
 
 const navItems: { id: SectionId, label: string, icon: any }[] = [
   { id: 'connection', label: '连接与系统设置', icon: PlugZap },
-  { id: 'presets', label: '动作预设管理', icon: Camera },
+  { id: 'navigation', label: '底盘导航', icon: Navigation },
+  { id: 'ai', label: 'AI 语音设置', icon: MessagesSquare },
+  { id: 'presets', label: '动作预设与示教', icon: Camera },
   { id: 'sequences', label: '序列与补插曲线', icon: GitBranch },
   { id: 'servo', label: '手动舵机与标定', icon: Sliders },
   { id: 'head', label: '头部与眼屏调试', icon: Eye },
@@ -48,7 +54,11 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
         <ArrowLeft :size="15" /> 返回遥操作大屏
       </button>
 
-      <div class="header-title">机器人系统配置与动作曲线编排后台</div>
+      <div class="header-title">
+        <button v-if="wan.state.value?.teaching_mask" class="dv-btn dv-btn-warn" @click="section = 'presets'">示教中 · 恢复保持</button>
+        <button v-else-if="wan.snapshot.value?.nav?.active" class="dv-btn dv-btn-warn" @click="section = 'navigation'">导航控制中</button>
+        <span v-else>机器人系统配置与动作编排</span>
+      </div>
 
       <div class="header-right">
         <span class="dv-pill mono" :class="wan.online.value ? 'ok' : 'warn'">
@@ -100,6 +110,8 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
         <dv-border-box-13 :color="['#00d8ff', '#1d6fff']">
           <div class="main-inner">
             <ConnectionConfig v-if="section === 'connection'" />
+            <NavigationPanel v-else-if="section === 'navigation'" />
+            <AiSettings v-else-if="section === 'ai'" />
             <PresetManager v-else-if="section === 'presets'" />
             <SequenceEditor v-else-if="section === 'sequences'" />
             <ServoDebugPanel v-else-if="section === 'servo'" />
@@ -163,6 +175,7 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
 }
 
 .nav-inner {
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;

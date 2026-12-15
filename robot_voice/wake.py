@@ -31,7 +31,7 @@ def after_keyword(text, keyword):
         return text[match.end():].lstrip(" ，,。！？!?、：:")
 
 
-async def listen(keyword, busy, transcribe, respond, acknowledge):
+async def listen(keyword, busy, new_stream, decode, respond, acknowledge):
     waiting = False
     armed_until = 0
     threshold = float(os.getenv("VOICE_WAKE_RMS", "0.009"))
@@ -51,30 +51,38 @@ async def listen(keyword, busy, transcribe, respond, acknowledge):
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
             # 保留起音前的 200 ms，避免能量门限切掉唤醒词首字。
             lead = deque(maxlen=2)
-            frames = []
+            stream = None
+            count = 0
             quiet = 0
             while True:
                 raw = await asyncio.wait_for(proc.stdout.readexactly(3200), 4)
                 if busy():
-                    frames.clear()
+                    stream = None
                     lead.clear()
                     quiet = armed_until = 0
                     continue
                 samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768
                 voiced = np.sqrt(np.mean(samples * samples)) >= threshold
-                if not frames and not voiced:
+                if stream is None and not voiced:
                     lead.append(raw)
                     continue
-                if not frames:
+                if stream is None:
                     armed = time.monotonic() < armed_until
-                    frames.extend(lead)
-                    lead.clear()
-                frames.append(raw)
+                    stream = new_stream()
+                    count = 0
+                    if lead:
+                        samples = np.concatenate([np.frombuffer(b"".join(lead), dtype="<i2") / 32768, samples]).astype(np.float32)
+                        lead.clear()
+                count += 1
                 quiet = 0 if voiced else quiet + 1
-                if quiet < 8 and len(frames) < 200:
+                final = quiet >= 8 or count >= 200
+                # 末尾静音已经随录音送进编码器，只补不足的右侧上下文。
+                if final and quiet < 8:
+                    samples = np.concatenate((samples, np.zeros((8 - quiet) * 1600, np.float32)))
+                text = await decode(stream, samples, final)
+                if not final:
                     continue
-                text = await transcribe(b"".join(frames))
-                frames.clear()
+                stream = None
                 quiet = 0
                 if not text or busy():
                     continue
@@ -84,9 +92,8 @@ async def listen(keyword, busy, transcribe, respond, acknowledge):
                     proc.terminate()
                     await proc.communicate()
                     armed_until = 0
-                    if question is not None:
-                        await acknowledge()
                     if question == "":
+                        await acknowledge()
                         armed_until = time.monotonic() + 8
                         log.info("已播放唤醒音，等待提问")
                     else:

@@ -76,6 +76,8 @@ let stopChannel: RTCDataChannel | null = null
 
 let sessionGen = 0
 let rpcSeq = 0
+let armChannel: RTCDataChannel | null = null
+let armSeq = 0
 let driveSeq = 0
 let lastStateSeq = 0
 let epochGraceUntil = 0
@@ -89,6 +91,7 @@ const rpcPending = new Map<number, {
   resolve: (val: any) => void
   reject: (err: Error) => void
   timer: number
+  image?: string
 }>()
 
 const LEASE_METHODS = new Set([
@@ -100,6 +103,8 @@ const LEASE_METHODS = new Set([
   'zero_neck',
   'set_capture',
   'set_uplink',
+  'set_ai',
+  'nav_task',
 ])
 
 const reconnecting = ref(false)
@@ -233,6 +238,8 @@ function teardownRtc(reason = '已断开连接') {
   try { stateChannel?.close() } catch { /* ignore */ }
   try { stopChannel?.close() } catch { /* ignore */ }
   rpcChannel = null
+  armChannel?.close()
+  armChannel = null
   driveChannel = null
   stateChannel = null
   stopChannel = null
@@ -269,6 +276,11 @@ function handleChannelMessage(raw: string) {
   } catch {
     return
   }
+  if (msg.type === 'map_chunk') {
+    const waiter = rpcPending.get(msg.id)
+    if (waiter) waiter.image = (waiter.image ?? '') + msg.data
+    return
+  }
   if (msg.type === 'reply' && typeof msg.id === 'number') {
     const waiter = rpcPending.get(msg.id)
     if (!waiter) return
@@ -278,7 +290,8 @@ function handleChannelMessage(raw: string) {
       const text = msg.error.message || msg.error.code || '请求失败'
       waiter.reject(new Error(`${msg.error.code ? msg.error.code + ': ' : ''}${text}`))
     } else {
-      waiter.resolve(msg.result)
+      if (waiter.image && waiter.image.length !== msg.result.length) waiter.reject(new Error('地图传输不完整'))
+      else waiter.resolve(waiter.image ?? msg.result)
     }
   }
 }
@@ -484,6 +497,7 @@ async function connect(retry = false) {
     peer.addTransceiver('video', { direction: 'recvonly' })
 
     rpcChannel = peer.createDataChannel('rpc.v1', { ordered: true })
+    armChannel = peer.createDataChannel('arm.v1', { ordered: false, maxRetransmits: 0 })
     driveChannel = peer.createDataChannel('drive.v1', { ordered: false, maxRetransmits: 0 })
     stateChannel = peer.createDataChannel('state.v1', { ordered: false, maxRetransmits: 0 })
     stopChannel = peer.createDataChannel('stop.v1', { ordered: true })
@@ -627,6 +641,7 @@ async function acquire(auto = false) {
     epoch.value = res.epoch
     epochGraceUntil = Date.now() + 800
     driveSeq = 0
+    armSeq = 0
     clearInterval(renewTimer)
     renewTimer = window.setInterval(async () => {
       if (!epoch.value) return
@@ -677,6 +692,7 @@ function sendDrive(chassis: {
   steering_rad: number
   yaw_rate_rad_s: number
 }) {
+  if (snapshot.value?.nav?.active || state.value?.teaching_mask) return
   if (!epoch.value || !driveChannel || driveChannel.readyState !== 'open') return
   driveSeq += 1
   try {
@@ -747,6 +763,17 @@ async function endTalk() {
   }
 }
 
+type ArmAngles = [number, number, number, number]
+
+// 动捕接入只需给出关节空间目标。网络阻塞时丢帧，不排队重演轨迹。
+function sendArmFrame(frame: { left_arm?: ArmAngles, right_arm?: ArmAngles }) {
+  const stream = snapshot.value?.arm_stream
+  if (!epoch.value || !stream || !armChannel || armChannel.readyState !== 'open' ||
+      armChannel.bufferedAmount || state.value?.teaching_mask || state.value?.action) return false
+  armChannel.send(JSON.stringify({ ...frame, epoch: epoch.value, seq: ++armSeq, tick: stream.tick }))
+  return true
+}
+
 export function useWanClient() {
   return {
     phase: readonly(phase),
@@ -769,9 +796,9 @@ export function useWanClient() {
     online: computed(() => phase.value === 'connected'),
     busy: computed(() => busy.value || leaseBusy.value),
     talking: readonly(talking),
-    openVoiceChannel(backend: string) {
+    openRescueChannel() {
       if (!pc || phase.value !== 'connected') throw new Error('请先连接机器人')
-      return pc.createDataChannel('voice.v1', { ordered: true, protocol: backend })
+      return pc.createDataChannel('ssh.v1', { ordered: true })
     },
     selectMicrophone,
     micAvailable: readonly(micAvailable),
@@ -788,6 +815,7 @@ export function useWanClient() {
     release,
     emergencyStop,
     sendDrive,
+    sendArmFrame,
     setTargets,
     runAction,
     cancelAction,

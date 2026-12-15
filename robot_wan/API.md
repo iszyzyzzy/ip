@@ -30,6 +30,8 @@
 | --- | --- | --- |
 | `rpc.v1` | `ordered=true`，可靠 | 离散操作、续租和喊话 |
 | `drive.v1` | `ordered=false, maxRetransmits=0` | 只有 APP 发实时底盘目标 |
+| `arm.v1` | `ordered=false, maxRetransmits=0` | 关节目标流，与底盘独立计序 |
+| `ssh.v1` | 有序可靠，按需创建 | 二进制，单次连接到车端 127.0.0.1:22 |
 | `state.v1` | `ordered=false, maxRetransmits=0` | 只有车端发状态快照 |
 | `stop.v1` | `ordered=true`，可靠 | 独立急停请求和应答 |
 
@@ -42,6 +44,9 @@ APP 音轨在全双工模式下使用 **`sendrecv`**（SDP 须包含 Opus）；�
 | `method` | 主要 `params` | 结果 |
 | --- | --- | --- |
 | `get_state` / `get_config` / `list_actions` | `{}` | `RobotState` / `ConfigSnapshot` / `ActionList` |
+| `get_ai` / `set_ai` | `{}` / `{epoch,settings:{url,model,prompt,tts,key?,clear_key?}}` | 车端设置，返回 has_key，不回传密钥 |
+| `nav_query` | `{op:"login",username,password}`、`{op:"maps"}`、`{op:"image"或"points",map}` | 登录、地图列表、图像或点位 |
+| `nav_task` | `{epoch,op,map?,id?,x?,y?,angle?,road?}` | switch / init / point / goal / pause / resume / stop |
 | `list_sounds` | `{}` | 车端预制语音文件名列表 `{"names":[…]}` |
 | `speaker` | `{"sound":"问候"}` 播放音库中的 WAV，`{"volume":65}` 调车端扬声器音量 | 返回 AudioStatus。音量为 0～100，作用于当前和后续的音频；robotd 重启时恢复为 100 |
 | `acquire` | 可选 `ttl_ms`（默认 5000，范围 200..=15000）、可选 `clear_latch` | `epoch`、`ttl_ms` |
@@ -124,3 +129,21 @@ robot-link --robot-id car-01 --signal wss://robot.example.com/robot/v1/signal \
 上线时安装并修改 [车端 systemd 模板](deploy/robot-link.service) 的信令地址、相机参数和凭据文件。随后执行 `systemctl disable --now robot-remote.service` 并启用 `robot-link.service`。两个服务配置为互斥，避免同时读取蓝牙手柄。旧网页服务文件和资产留作回退，蓝牙手柄绑定沿用运行账号的 `~/.config/robot-remote/gamepad.json`。公网信令另有 [systemd 模板](deploy/robot-wan-signal.service)。
 
 本地先构建 `robotd-rs` 和 `robot_wan` 的 debug 二进制，再用 `uv run --extra wan-test python -m unittest discover -s robot_wan/tests -v` 启动测试对端。测试使用 FFmpeg 合成相机和模拟麦克风。跨网 NAT/TURN、实车 UVC 与 ALSA 端到端延迟应在各自的实际环境中验证。
+
+## 关节目标流
+
+动捕适配器把输入转换为按关节顺序排列的弧度值，调用 `useWanClient().sendArmFrame({ left_arm: [0, 0.2, 0.3, 0] })`。建议 20 Hz，每帧给出要控制的每条手臂的全部四轴。返回 true 仅表示已交给通道。报文示例：
+
+```json
+{"epoch":"当前租约 epoch","seq":12,"tick":20348,"left_arm":[0,0.2,0.3,0],"right_arm":[0,-0.1,0,0]}
+```
+
+`tick` 原样回显最近 `state.v1.arm_stream.tick` 的车端单调毫秒值。车端拒绝过期租约、乱序、重复和年龄超过 350 ms 的帧，只取最新目标，最快每 50 ms 下发一次。当前舵机按 60 ms 行程执行，断流不外推；释放租约和急停仍走 robotd 停止路径。状态中的 `arm_stream.dropped` 计拒收或执行失败，不计被新帧覆盖的中间样本，`error` 为最近一次执行错误。
+
+示教切换通过可靠的 `targets` RPC，参数为 `{epoch,teaching:{right_arm:false,free:true}}`。free=false 表示在当前读数恢复保持。不能附带 targets 或写入动作序列。`RobotState.teaching_mask` 的低两位分别对应左、右臂。采集仍用 `capture_preset`。
+
+自研无刷臂沿用关节空间接口，后续在 robotd 的臂驱动中接入 H7。插值、位置闭环和失联保持由下位机按本地周期执行，公网帧不作为控制时钟。
+
+## 导航
+
+`state.v1.nav` 中 `work` 是底盘工作状态，`pose` 是栅格坐标和顺时针角度，过期分别置空。地图 PNG 用同一请求 ID 的 `{type:"map_chunk",id,data}` 依次传送 base64，最终 `reply.result.length` 为总字符数。选点 `goal` 和初始化定位 `init` 传地图名、像素栅格 x/y 与航向角；已存点 `point` 传点 ID。road=true 沿路网。任务期间暂停手动驾驶，收到停止应答后恢复。

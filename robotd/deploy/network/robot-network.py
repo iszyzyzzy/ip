@@ -164,7 +164,9 @@ def has_address(device):
     result = command('ip', '-j', 'address', 'show', 'dev', device, check=False)
     if result.returncode:
         return False
-    return any(address['scope'] == 'global'
+    # 底盘专线即使拔掉上位机也有静态地址，不能用它判定有人能连入。
+    return any(address['scope'] == 'global' and
+               not (device == 'eth0' and address.get('local') == '10.7.5.98')
                for link in json.loads(result.stdout) for address in link['addr_info'])
 
 

@@ -10,6 +10,8 @@ const wan = useWanClient()
 const selectedSide = ref<ArmSide>('left_arm')
 const side = computed(() => props.arm ?? selectedSide.value)
 const { pose, devices } = usePoseFeedback()
+const teaching = computed(() => !!wan.state.value?.teaching_mask)
+watch(teaching, () => { drafts.value = {}; calOpen.value = null })
 const drafts = ref<Record<string, number>>({})
 const selected = ref(0)
 const labels = ['肩部侧抬', '肩部前后', '肘部弯曲', '末端旋转']
@@ -32,7 +34,7 @@ function armRows(arm: ArmSide) {
     const key = arm + index
     const feedback = devices.value?.[arm]?.[index]
     const fresh = !feedback?.error && Number.isFinite(feedback?.pwm)
-    const canMove = fresh && config?.enabled && wan.controlling.value && !sending.value
+    const canMove = !teaching.value && fresh && config?.enabled && wan.controlling.value && !sending.value
     const pwm = drafts.value[key] ?? (fresh ? feedback.pwm : joint.center_pwm)
     // 标定时需要在旧限位之外寻找端点，其余调姿只用已标定的行程。
     const limits = side.value === arm && calOpen.value === index ? { low: 500, high: 2500 } : pwmLimits(joint)
@@ -150,7 +152,7 @@ async function saveCalibration() {
 
 <template>
   <div class="servo-root dv-scroll">
-    <div class="top-switch">
+    <div v-if="!teaching" class="top-switch">
       <div v-if="!arm" class="side-tabs">
         <button class="dv-btn" :class="{ active: side === 'left_arm' }" @click="selectedSide = 'left_arm'">左臂 · U2</button>
         <button class="dv-btn" :class="{ active: side === 'right_arm' }" @click="selectedSide = 'right_arm'">右臂 · U3</button>
@@ -160,15 +162,16 @@ async function saveCalibration() {
       <span v-else-if="!wan.controlling.value" class="hint">仅预览</span>
       <button class="dv-btn dv-btn-sm" @click="resetDrafts">{{ armConfig ? '本臂跟随反馈' : '重置本臂' }}</button>
     </div>
+    <div v-if="teaching && !arm" class="msg-banner">手动示教中 · 请托住手臂，在动作预设与示教页采集或恢复保持。</div>
     <div v-if="msg" class="msg-banner">{{ msg }}</div>
-    <div class="editor">
+    <div class="editor" :class="{ teaching }">
       <section class="preview dv-card">
         <div class="dv-section-title">
-          <span>目标姿态</span>
+          <span>{{ teaching ? '实测姿态' : '目标姿态' }}</span>
           <span class="angle mono">J{{ selected + 1 }} · {{ (rows[selected].angle * 180 / Math.PI).toFixed(1) }}°</span>
         </div>
-        <PoseView :pose="target" :eyes="devices?.eyes" :focus="side" :selected="selected" @select="selected = $event" @joint="drag" />
-        <div class="hint">{{ wan.controlling.value ? '滑条松手即发送；拖模型试摆后点「移动」' : '拖动臂段或编号试摆，拖空白处旋转视角' }}</div>
+        <PoseView :pose="teaching ? pose : target" :disabled="teaching" :eyes="devices?.eyes" :focus="side" :selected="selected" @select="selected = $event" @joint="drag" />
+        <div v-if="!teaching" class="hint">{{ wan.controlling.value ? '滑条松手即发送；拖模型试摆后点「移动」' : '拖动臂段或编号试摆，拖空白处旋转视角' }}</div>
       </section>
       <div class="joints-grid">
         <div v-for="row in rows" :key="row.key" class="dv-card joint-card"
@@ -182,11 +185,11 @@ async function saveCalibration() {
               {{ row.fresh ? '实测 ' + row.feedback.pwm : (row.feedback?.error || '无反馈') }}
             </span>
           </div>
-          <input type="range" :min="row.low" :max="row.high" step="1" class="pwm-slider"
+          <input v-if="!teaching" type="range" :min="row.low" :max="row.high" step="1" class="pwm-slider"
             :aria-label="labels[row.index]" :value="row.pwm" :disabled="sending"
             @input="adjust(row.index, ($event.target as HTMLInputElement).valueAsNumber)"
             @change="move(row.index, ($event.target as HTMLInputElement).valueAsNumber)" />
-          <div class="ctrl-row">
+          <div v-if="!teaching" class="ctrl-row">
             <button class="dv-btn dv-btn-sm" :disabled="sending || !row.valid" @click="nudge(row.index, -10)">-10</button>
             <input type="number" :min="row.low" :max="row.high" class="dv-input mono pwm-num"
               :aria-label="labels[row.index] + ' PWM'" :value="Number.isFinite(row.pwm) ? row.pwm : ''"
@@ -247,6 +250,7 @@ async function saveCalibration() {
 .top-switch, .side-tabs, .ctrl-row, .joint-heading { display: flex; align-items: center; gap: 8px; }
 .top-switch { gap: 14px; }
 .top-switch > button { margin-left: auto; }
+.teaching .preview { min-height: 284px; }
 .hint, .feedback { color: var(--text-dim); font-size: 12px; }
 .editor {
   display: grid;

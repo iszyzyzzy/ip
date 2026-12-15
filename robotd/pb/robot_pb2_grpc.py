@@ -105,6 +105,11 @@ class RobotControlStub:
                 request_serializer=robot__pb2.Empty.SerializeToString,
                 response_deserializer=robot__pb2.SoundList.FromString,
                 _registered_method=True)
+        self.Speaker = channel.unary_unary(
+                '/robot.v1.RobotControl/Speaker',
+                request_serializer=robot__pb2.SpeakerRequest.SerializeToString,
+                response_deserializer=robot__pb2.AudioStatus.FromString,
+                _registered_method=True)
         self.PutAction = channel.unary_unary(
                 '/robot.v1.RobotControl/PutAction',
                 request_serializer=robot__pb2.ActionUpdate.SerializeToString,
@@ -237,6 +242,12 @@ class RobotControlServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def Speaker(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def PutAction(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -358,6 +369,11 @@ def add_RobotControlServicer_to_server(servicer, server):
                     servicer.ListSounds,
                     request_deserializer=robot__pb2.Empty.FromString,
                     response_serializer=robot__pb2.SoundList.SerializeToString,
+            ),
+            'Speaker': grpc.unary_unary_rpc_method_handler(
+                    servicer.Speaker,
+                    request_deserializer=robot__pb2.SpeakerRequest.FromString,
+                    response_serializer=robot__pb2.AudioStatus.SerializeToString,
             ),
             'PutAction': grpc.unary_unary_rpc_method_handler(
                     servicer.PutAction,
@@ -779,6 +795,33 @@ class RobotControl:
             '/robot.v1.RobotControl/ListSounds',
             robot__pb2.Empty.SerializeToString,
             robot__pb2.SoundList.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def Speaker(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/robot.v1.RobotControl/Speaker',
+            robot__pb2.SpeakerRequest.SerializeToString,
+            robot__pb2.AudioStatus.FromString,
             options,
             channel_credentials,
             insecure,

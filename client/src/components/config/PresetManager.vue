@@ -23,6 +23,31 @@ const parts = [
 ] as const
 const activePart = ref<typeof parts[number]['id']>('head')
 const presets = computed(() => wan.actions.value.filter(r => !r.deleted && r.action.preset))
+const teaching = computed(() => wan.state.value?.teaching_mask ?? 0)
+const teachArms = [
+  { key: 'left_arm', bit: 1, label: '左臂' },
+  { key: 'right_arm', bit: 2, label: '右臂' },
+] as const
+
+watch(teaching, mask => {
+  if (mask) {
+    activePart.value = mask & 1 ? 'left_arm' : 'right_arm'
+    include.value = { left_arm: !!(mask & 1), right_arm: !!(mask & 2), neck: false }
+  }
+}, { immediate: true })
+
+async function teach(arm: typeof teachArms[number]) {
+  const free = !(teaching.value & arm.bit)
+  if (!confirm(free ? '请先托住' + arm.label + '。卸力后手臂会下落，断开连接不会自动恢复。确认进入示教？'
+    : '请托住' + arm.label + '，确认在当前位置恢复保持？')) return
+  busy.value = true
+  try {
+    await wan.rpc('targets', { teaching: { right_arm: arm.bit === 2, free } })
+    msg.value = free ? '托住手臂摆好并停稳，待实测值更新后采集。' : '已发送保持指令，请确认托力后再松手。'
+  } catch (err) { msg.value = String(err) }
+  finally { busy.value = false }
+}
+
 const runningName = computed(() => wan.state.value?.action || '')
 
 onMounted(() => {
@@ -164,7 +189,7 @@ async function remove() {
           </div>
           <button
             class="dv-btn dv-btn-sm"
-            :disabled="!wan.controlling.value || !!runningName"
+            :disabled="!wan.controlling.value || !!runningName || !!teaching"
             @click.stop="wan.runAction(item.action.name)"
           >
             <Play :size="12" />
@@ -173,7 +198,7 @@ async function remove() {
       </div>
     </div>
 
-    <div class="preset-form dv-card dv-scroll">
+    <div class="preset-form dv-card dv-scroll" :class="{ teaching }">
       <div class="dv-section-title">
         <span>{{ editing ? `编辑预设：${editing.action.name}` : '采集或新建预设姿态' }}</span>
         <button
@@ -186,6 +211,15 @@ async function remove() {
         </button>
       </div>
 
+      <div class="row-gap">
+        <strong>手动示教</strong>
+        <button v-for="arm in teachArms" :key="arm.key" class="dv-btn dv-btn-sm"
+          :class="teaching & arm.bit ? 'dv-btn-ok' : 'dv-btn-warn'"
+          :disabled="busy || !!runningName || !wan.controlling.value || !wan.config.value?.[arm.key]?.enabled || wan.snapshot.value?.nav?.active"
+          @click="teach(arm)">
+          {{ arm.label }}{{ teaching & arm.bit ? '恢复保持' : '卸力示教' }}
+        </button>
+      </div>
       <div v-if="msg" class="msg-banner">{{ msg }}</div>
 
       <label class="field">
@@ -240,6 +274,7 @@ async function remove() {
       <section class="pose-controls dv-card">
         <div class="row-gap" role="group" aria-label="调姿部位">
           <button v-for="part in parts" :key="part.id" class="dv-btn"
+            :disabled="!!teaching && part.id === 'head'"
             :class="{ active: activePart === part.id }" :aria-pressed="activePart === part.id"
             @click="activePart = part.id">{{ part.label }}</button>
         </div>
@@ -267,6 +302,8 @@ async function remove() {
   padding: 12px;
 }
 .pose-arms { height: auto; overflow: visible; }
+.teaching { gap: 8px; }
+.teaching .pose-controls { padding: 8px; gap: 8px; }
 
 
 .preset-list,

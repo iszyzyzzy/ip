@@ -293,6 +293,7 @@ struct Engine {
     action: Option<ActiveAction>,
     action_sound: Option<Arc<Session>>,
     chassis: Option<pb::ChassisTarget>,
+    teaching_mask: u32,
     chassis_end: Instant,
     next_chassis: Instant,
     next_poll: Instant,
@@ -326,6 +327,7 @@ impl Engine {
             action: None,
             action_sound: None,
             chassis: None,
+            teaching_mask: 0,
             chassis_end: Instant::now(),
             next_chassis: Instant::now(),
             next_poll: Instant::now(),
@@ -397,6 +399,7 @@ impl Engine {
             revision: self.revision,
             config_revision: self.config_revision,
             applied_config_revision: self.applied,
+            teaching_mask: self.teaching_mask,
             simulated: self.simulated,
             stopped: self.stopped,
             latched: self.latched,
@@ -518,6 +521,43 @@ impl Engine {
         self.revision += 1;
         Ok(())
     }
+    fn teach(&mut self, mode: pb::ArmTeaching) -> Result<Reply, Status> {
+        let i = usize::from(mode.right_arm);
+        let bit = 1 << i;
+        let (name, cfg) = if mode.right_arm {
+            ("right_arm", &self.cfg.right_arm)
+        } else {
+            ("left_arm", &self.cfg.left_arm)
+        };
+        if !cfg.enabled {
+            return Err(invalid("手臂已禁用"));
+        }
+        if mode.free && self.chassis.as_ref().is_some_and(|c| c.speed_m_s != 0.0 || c.yaw_rate_rad_s != 0.0) {
+            return Err(Status::failed_precondition("请先停止底盘"));
+        }
+        let state = self.devices.as_ref().unwrap().snapshot();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).map_err(invalid)?.as_secs_f64();
+        if !self.simulated && !(0..4).all(|j| {
+            let v = &state[name][j.to_string()];
+            crate::actions::fresh(v, now) && v["error"] == "" && v["position_rad"].is_number()
+        }) {
+            return Err(Status::failed_precondition("示教切换需要本臂四个关节的有效反馈"));
+        }
+        if mode.free {
+            self.stop_action_drive()?;
+            // 串口可能只发出部分卸力指令。断线或释权不能自动恢复扭力。
+            self.teaching_mask |= bit;
+        }
+        let result = self.devices.as_mut().unwrap().teach(i, mode.free);
+        self.io_result(result)?;
+        if !mode.free {
+            self.teaching_mask &= !bit;
+        }
+        self.revision += 1;
+        Ok(self.ack())
+    }
+
     fn ack(&self) -> Reply {
         Reply::Ack(pb::Ack {
             revision: self.revision,
@@ -574,6 +614,9 @@ impl Engine {
         match op {
             Op::Config => Ok(self.config()),
             Op::Update(r) => {
+                if self.teaching_mask != 0 {
+                    return Err(Status::failed_precondition("请先结束机械臂示教"));
+                }
                 let cfg = Config::parse(crate::from_struct(r.config)?).map_err(invalid)?;
                 if r.expected_revision != self.config_revision {
                     return Err(Status::aborted("配置版本不一致"));
@@ -671,8 +714,20 @@ impl Engine {
                 if self.action.is_some() {
                     return Err(Status::failed_precondition("动作执行中，先取消动作"));
                 }
+                if let Some(mode) = r.teaching {
+                    if r.targets.is_some() {
+                        return Err(invalid("示教切换必须单独发送"));
+                    }
+                    return self.teach(mode);
+                }
                 let t = r.targets.ok_or_else(|| invalid("缺少 targets"))?;
                 validation::targets(&t, &self.cfg).map_err(invalid)?;
+                if self.teaching_mask != 0 && (t.left_arm.is_some() || t.right_arm.is_some()
+                    || t.servo.is_some() || t.neck.is_some()
+                    || t.chassis.as_ref().is_some_and(|c| c.mode != pb::ChassisMode::Park as i32))
+                {
+                    return Err(Status::failed_precondition("请先结束机械臂示教"));
+                }
                 self.apply(&t)?;
                 Ok(self.ack())
             }
@@ -720,6 +775,9 @@ impl Engine {
                 Ok(Reply::Ack(pb::Ack { revision: rev }))
             }
             Op::Run(r) => {
+                if self.teaching_mask != 0 {
+                    return Err(Status::failed_precondition("请先结束机械臂示教"));
+                }
                 self.lease(&r.token)?;
                 if self.action.is_some() {
                     return Err(Status::failed_precondition("已有动作执行中"));
