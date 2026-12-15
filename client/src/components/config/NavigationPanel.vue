@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import DemoFloor from '@/components/DemoFloor.vue'
-import { useWanClient } from '@/lib/wan-client'
+import FloorPlan from '@/components/DemoFloor.vue'
+import MappingPanel from './MappingPanel.vue'
+import { demoEnabled, useWanClient } from '@/lib/wan-client'
+
+const DemoFloor = demoEnabled ? FloorPlan : undefined
 
 type Point = { id?: number, pointName?: string, x: number, y: number, angle: number }
-type Floor = { name: string, width: number, height: number }
+type Floor = { name: string, width: number, height: number, trace?: Point[] }
 const wan = useWanClient()
 const nav = computed(() => wan.snapshot.value?.nav)
 const live = computed(() => nav.value?.work)
@@ -22,7 +25,18 @@ const points = ref<Point[]>([])
 const image = ref('')
 const goal = ref<Point>()
 const road = ref(false)
-const locked = computed(() => !wan.controlling.value || busy.value || !!wan.state.value?.teaching_mask)
+const locked = computed(() => !wan.controlling.value || wan.stateExpired.value || busy.value || !!wan.state.value?.teaching_mask)
+const building = ref(false)
+const confirmTrail = ref(false)
+const trail = computed(() => floor.value?.trace?.map(p => p.x + ',' + p.y).join(' '))
+watch(wan.mapping, active => {
+  if (active) building.value = true
+}, { immediate: true })
+
+function openNavigation() {
+  building.value = false
+  if (nav.value?.connected) run(refresh)
+}
 
 async function run(fn: () => Promise<void>) {
   busy.value = true
@@ -36,6 +50,7 @@ function query(op: string) {
 }
 
 async function loadMap() {
+  confirmTrail.value = false
   image.value = ''
   points.value = []
   goal.value = undefined
@@ -46,8 +61,8 @@ async function loadMap() {
 
 async function refresh() {
   maps.value = (await query('maps')) ?? []
-  selected.value = live.value?.mapName || maps.value[0]?.name || ''
-  await loadMap()
+  selected.value = (maps.value.find(m => m.name === live.value?.mapName) ?? maps.value[0])?.name ?? ''
+  if (!building.value) await loadMap()
 }
 
 function login() {
@@ -83,6 +98,7 @@ function pick(event: MouseEvent) {
 
 function command(op: string) {
   const p = goal.value
+  confirmTrail.value = false
   run(async () => {
     await wan.rpc('nav_task', { op, map: selected.value, id: p?.id, x: p?.x, y: p?.y,
       angle: p?.angle, road: road.value })
@@ -94,14 +110,18 @@ function command(op: string) {
 <template>
   <div class="navigation dv-scroll">
     <div class="toolbar">
-      <strong>松灵智导</strong>
+      <div class="tabs">
+        <button class="dv-btn" :class="{ active: !building }" :disabled="busy || wan.mapping.value" @click="openNavigation">地图导航</button>
+        <button class="dv-btn" :class="{ active: building }" :disabled="busy || !!nav?.active"
+          @click="building = true; msg = ''">地图构建</button>
+      </div>
       <span v-if="!wan.demo.value" class="mono">10.7.5.99</span>
       <span v-if="!wan.online.value">请先连接车辆</span>
       <span v-else-if="nav?.connected" class="dv-pill" :class="live ? 'ok' : 'warn'">
-        {{ live ? live.mapName + ' · ' + (live.robotNavDetailStatusText || live.robotNavActionStatusText) : '等待工作状态' }}
+        {{ live ? [live.mapName, wan.mapping.value ? '建图' : (live.robotNavDetailStatusText || live.robotNavActionStatusText)].filter(Boolean).join(' · ') || '已连接' : '等待工作状态' }}
       </span>
       <span v-if="pose" class="mono">X {{ Math.round(pose.position.x) }}　Y {{ Math.round(pose.position.y) }}　{{ pose.angle.toFixed(1) }}°</span>
-      <button v-if="nav?.connected" class="dv-btn dv-btn-sm" :disabled="busy" @click="run(refresh)">刷新地图</button>
+      <button v-if="nav?.connected && !building" class="dv-btn dv-btn-sm" :disabled="busy" @click="run(refresh)">刷新地图</button>
       <button v-if="nav?.connected && !wan.demo.value" class="dv-btn dv-btn-sm" @click="relogin = !relogin">重新登录</button>
     </div>
     <form v-if="!nav?.connected || relogin" class="toolbar" @submit.prevent="login">
@@ -110,12 +130,14 @@ function command(op: string) {
       <button class="dv-btn dv-btn-ok" :disabled="busy || !wan.online.value">登录底盘</button>
     </form>
     <div v-if="msg" role="status">{{ msg }}</div>
-    <div class="workspace">
+    <MappingPanel v-if="building" :names="maps.map(m => m.name)" :locked="locked" />
+    <div v-else class="workspace">
       <div class="map dv-card">
         <svg v-if="(wan.demo.value || image) && floor" :viewBox="'0 0 ' + floor.width + ' ' + floor.height"
           :style="{ aspectRatio: floor.width + '/' + floor.height }" @click="pick">
           <DemoFloor v-if="wan.demo.value" />
           <image v-else :href="image" :width="floor.width" :height="floor.height" />
+          <polyline v-if="trail" :points="trail" fill="none" stroke="#ffc369" stroke-width="4" />
           <circle v-for="p in points" :key="p.id" :cx="p.x" :cy="p.y" r="6" fill="#076078" stroke="white"
             @click.stop="goal = { ...p }"><title>{{ p.pointName }}</title></circle>
           <g v-if="goal" :transform="`translate(${goal.x} ${goal.y}) rotate(${goal.angle})`">
@@ -125,7 +147,7 @@ function command(op: string) {
           <path v-if="pose" :transform="`translate(${pose.position.x} ${pose.position.y}) rotate(${pose.angle})`"
             d="M16 0 L-11 -10 L-6 0 L-11 10Z" fill="#007bff" stroke="white" stroke-width="2" />
         </svg>
-        <span v-else>{{ busy ? '正在读取地图…' : '登录底盘后可在地图上选点' }}</span>
+        <span v-else>{{ busy ? '正在读取地图…' : nav?.connected ? '暂无可用地图，请先建图' : '登录底盘后可在地图上选点' }}</span>
       </div>
       <aside class="dv-card">
         <strong>地图与定位</strong>
@@ -146,6 +168,16 @@ function command(op: string) {
         <label v-if="!wan.demo.value"><input type="checkbox" v-model="road" /> 沿路网行驶</label>
         <button class="dv-btn dv-btn-ok" :disabled="locked || !goal || !pose || nav?.active"
           @click="command(goal?.id == null ? 'goal' : 'point')">开始导航</button>
+        <template v-if="current && !nav?.active && (wan.demo.value ? (floor?.trace?.length ?? 0) > 1 : nav?.mapping)">
+          <button v-if="!confirmTrail" class="dv-btn" :disabled="locked || !pose" @click="confirmTrail = true">沿建图路径巡航</button>
+          <template v-else>
+            <span>沿「{{ selected }}」的建图路径行驶一次？</span>
+            <div class="pair">
+              <button class="dv-btn dv-btn-ok" :disabled="locked || !pose" @click="command('trail')">确认巡航</button>
+              <button class="dv-btn" @click="confirmTrail = false">取消</button>
+            </div>
+          </template>
+        </template>
         <div class="pair">
           <button class="dv-btn" :disabled="locked || !nav?.active" @click="command('pause')">暂停</button>
           <button class="dv-btn" :disabled="locked || !nav?.active" @click="command('resume')">继续</button>
@@ -159,6 +191,7 @@ function command(op: string) {
 <style scoped>
 .navigation { height: 100%; display: flex; flex-direction: column; gap: 14px; padding: 8px; font-size: 14px; }
 .toolbar { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.tabs { display: flex; gap: 6px; }
 .toolbar input { width: 170px; }
 .workspace { flex: 1; display: grid; grid-template-columns: minmax(0,1fr) 226px; gap: 14px; min-height: 430px; }
 .map { position: relative; display: grid; place-items: center; color: var(--text-dim); overflow: hidden; }

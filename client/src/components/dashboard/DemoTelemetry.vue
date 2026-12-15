@@ -16,7 +16,7 @@ const angles = computed(() => [
 
 <template>
   <div class="demo-info dv-scroll">
-    <div class="dv-section-title">演示展厅<span>{{ nav?.work?.robotNavDetailStatusText }}</span></div>
+    <div class="dv-section-title">{{ nav?.work?.mapName }}<span>{{ nav?.work?.robotNavDetailStatusText }}</span></div>
     <svg v-if="car" viewBox="0 0 680 440" aria-label="模拟底盘位置">
       <DemoFloor />
       <g :transform="`translate(${car.position.x} ${car.position.y}) rotate(${car.angle})`">

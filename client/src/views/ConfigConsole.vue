@@ -25,11 +25,12 @@ import HeadEyesPanel from '@/components/config/HeadEyesPanel.vue'
 import PresetManager from '@/components/config/PresetManager.vue'
 import SequenceEditor from '@/components/config/SequenceEditor.vue'
 import ServoDebugPanel from '@/components/config/ServoDebugPanel.vue'
-import { useWanClient } from '@/lib/wan-client'
+import { demoEnabled, useWanClient } from '@/lib/wan-client'
 import type { ConfigShortcut } from '@/lib/types'
 
 const emit = defineEmits<{ back: [] }>()
 const wan = useWanClient()
+const hasDemo = !!demoEnabled
 
 type SectionId = ConfigShortcut | 'ai' | 'connection' | 'servo' | 'gamepad' | 'diagnostics'
 const section = ref<SectionId>(wan.demo.value || wan.state.value?.teaching_mask ? 'presets' : wan.snapshot.value?.nav?.active ? 'navigation' : 'connection')
@@ -38,7 +39,7 @@ defineExpose({ openSection(id: ConfigShortcut) { section.value = id } })
 
 const navItems: { id: SectionId, label: string, icon: any }[] = [
   { id: 'connection', label: '连接与系统设置', icon: PlugZap },
-  { id: 'navigation', label: '底盘导航', icon: Navigation },
+  { id: 'navigation', label: '建图与导航', icon: Navigation },
   { id: 'ai', label: 'AI 语音设置', icon: MessagesSquare },
   { id: 'presets', label: '动作预设与示教', icon: Camera },
   { id: 'sequences', label: '序列与补插曲线', icon: GitBranch },
@@ -59,12 +60,13 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
 
       <div class="header-title">
         <button v-if="wan.state.value?.teaching_mask" class="dv-btn dv-btn-warn" @click="section = 'presets'">示教中 · 恢复保持</button>
+        <button v-else-if="wan.mapping.value" class="dv-btn dv-btn-warn" @click="section = 'navigation'">建图控制</button>
         <button v-else-if="wan.snapshot.value?.nav?.active" class="dv-btn dv-btn-warn" @click="section = 'navigation'">导航控制中</button>
         <span v-else>机器人系统配置与动作编排</span>
       </div>
 
       <div class="header-right">
-        <span v-if="wan.demo.value" class="dv-pill warn">离线演示 · 仅本次有效</span>
+        <span v-if="hasDemo && wan.demo.value" class="dv-pill warn">离线演示 · 仅本次有效</span>
         <span v-else class="dv-pill mono" :class="wan.online.value ? 'ok' : 'warn'">
           {{ wan.online.value ? 'WebRTC 在线' : wan.statusMessage.value }}
         </span>

@@ -17,16 +17,17 @@ import JoystickPad from '@/components/dashboard/sub/JoystickPad.vue'
 import { useInputController } from '@/lib/input-controller'
 import { clientConfig, saveClientConfig } from '@/lib/settings'
 import type { ChassisMode, ConfigShortcut, SpeedGear } from '@/lib/types'
-import { useWanClient } from '@/lib/wan-client'
+import { demoEnabled, useWanClient } from '@/lib/wan-client'
 
 const emit = defineEmits<{ openConfig: [shortcut?: ConfigShortcut] }>()
-const shortcuts = [
+const shortcuts = demoEnabled ? [
   { id: 'presets', label: '调姿与示教', icon: Camera },
   { id: 'sequences', label: '动作编排', icon: GitBranch },
   { id: 'head', label: '头部与眼屏', icon: Eye },
-  { id: 'navigation', label: '底盘导航', icon: Navigation },
-] as const
+  { id: 'navigation', label: '建图与导航', icon: Navigation },
+] as const : []
 const wan = useWanClient()
+const hasDemo = !!demoEnabled
 const input = useInputController()
 const modes: { value: ChassisMode, label: string }[] = [
   { value: 'PARK', label: '驻车' },
@@ -234,7 +235,7 @@ function onStopClick() {
         </div>
 
         <SpeakerPanel class="deck-group sound-group" />
-        <div v-if="wan.demo.value" class="deck-group shortcuts">
+        <div v-if="hasDemo && wan.demo.value" class="deck-group shortcuts">
           <div class="group-header">
             <span class="group-title">演示操作</span>
             <span class="group-header-line" />
@@ -247,8 +248,8 @@ function onStopClick() {
           </div>
         </div>
         <div class="corner-config">
-          <button class="dv-btn dv-btn-sm config-btn" title="打开配置后台" @click="emit('openConfig')">
-            <Settings :size="14" /> {{ wan.state.value?.teaching_mask ? '示教中' : wan.snapshot.value?.nav?.active ? '导航中' : '配置' }}
+          <button class="dv-btn dv-btn-sm config-btn" title="打开配置后台" @click="emit('openConfig', wan.mapping.value || wan.snapshot.value?.nav?.active ? 'navigation' : undefined)">
+            <Settings :size="14" /> {{ wan.state.value?.teaching_mask ? '示教中' : wan.mapping.value ? '建图中' : wan.snapshot.value?.nav?.active ? '导航中' : '配置' }}
           </button>
         </div>
       </div>

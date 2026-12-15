@@ -50,6 +50,11 @@ export class DemoSession {
     },
   }
   private pose = { position: { x: 340, y: 220 }, angle: 0 }
+  private mapName = '演示展厅'
+  private maps = new Map<string, Point[]>([[this.mapName, []]])
+  private newMap = ''
+  private trace: Point[] = []
+  private remaining: Point[] = []
   private goal?: Point
   private paused = false
   private drive = park
@@ -199,6 +204,7 @@ export class DemoSession {
     this.state.action = ''
     this.drive = park
     this.goal = undefined
+    this.remaining = []
     this.paused = false
   }
   setDrive(command: Drive) {
@@ -226,7 +232,7 @@ export class DemoSession {
         this.pose.angle = this.goal.angle
         p.x = this.goal.x
         p.y = this.goal.y
-        this.goal = undefined
+        this.goal = this.remaining.shift()
       } else {
         p.x += dx * dt * 90 / distance
         p.y += dy * dt * 90 / distance
@@ -248,12 +254,18 @@ export class DemoSession {
     c.motion = { speed_m_s, yaw_rate_rad_s, steering_rad }
     c.wheel_angles.values = mode === 'SPIN' ? [0.78,-0.78,0.78,-0.78]
       : [steering_rad, steering_rad, steering_rad, steering_rad]
-    const status = this.paused ? '已暂停' : this.goal ? '导航中' : '定位就绪'
+    if (this.newMap) {
+      const prev = this.trace.at(-1)
+      const { x, y } = this.pose.position
+      if (!prev || Math.hypot(x - prev.x, y - prev.y) >= 3) this.trace.push({ x, y, angle: this.pose.angle })
+    }
+    const status = this.newMap ? '建图中' : this.paused ? '已暂停' : this.goal ? '导航中' : '定位就绪'
     this.state.revision = String(++this.seq)
     this.publish({ seq: this.seq, epoch: this.state.owner ? 'demo' : '', dropped_drive: 0,
       video: 'inactive', mic: 'inactive', talk: { phase: 'idle' }, state: copy(this.state),
       nav: { connected: true, active: !!this.goal, pose: copy(this.pose),
-        work: { mapName: '演示展厅', robotNavDetailStatusText: status, robotNavActionStatusText: status } } })
+        mapping: { pending: '', message: '' },
+        work: { mapName: this.newMap || this.mapName, robotMapStatus: this.newMap ? 2 : 1, robotNavDetailStatusText: status, robotNavActionStatusText: status } } })
   }
   call(method: string, p: Record<string, any>): any {
     const s = this.state
@@ -325,7 +337,8 @@ export class DemoSession {
         return copy(record)
       }
       case 'nav_query':
-        if (p.op === 'maps') return [{ name: '演示展厅', width: 680, height: 440 }]
+        if (p.op === 'maps') return Array.from(this.maps, ([name, trace]) => ({ name, width: 680, height: 440, trace }))
+        if (p.op === 'live_image') return copy(this.trace)
         if (p.op === 'points') return [
           { id: 1, pointName: '接待处', x: 105, y: 330, angle: 270 },
           { id: 2, pointName: '展示区', x: 560, y: 110, angle: 180 },
@@ -336,7 +349,24 @@ export class DemoSession {
         if (s.teaching_mask || this.playback) throw new Error('请先结束示教或动作')
         this.drive = park
         this.paused = p.op === 'pause'
-        if (p.op === 'stop') this.goal = undefined
+        if (p.op === 'stop') this.stop()
+        if (p.op === 'map_start') {
+          this.trace = []
+          this.newMap = p.map
+        }
+        if (p.op === 'map_save' || p.op === 'map_discard') {
+          if (p.op === 'map_save') {
+            this.maps.set(this.newMap, this.trace)
+            this.mapName = this.newMap
+          }
+          this.newMap = ''
+          this.trace = []
+        }
+        if (p.op === 'switch') this.mapName = p.map
+        if (p.op === 'trail') {
+          this.remaining = [...this.maps.get(this.mapName)!]
+          this.goal = this.remaining.shift()
+        }
         if (p.op === 'init') this.pose = { position: { x: p.x, y: p.y }, angle: p.angle }
         if (p.op === 'goal' || p.op === 'point') this.goal = { x: p.x, y: p.y, angle: p.angle }
         return {}

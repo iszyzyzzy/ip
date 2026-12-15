@@ -22,6 +22,7 @@ import type {
 
 type ConnectionPhase = 'demo' | 'idle' | 'signaling' | 'negotiating' | 'connected' | 'error'
 
+export const demoEnabled = import.meta.env.MODE === 'demo'
 const LEASE_TTL_MS = 5000
 const RENEW_INTERVAL_MS = 1200
 const RPC_TIMEOUT_MS = 5000
@@ -635,7 +636,7 @@ async function connect(retry = false) {
 }
 
 function startDemo() {
-  if (busy.value || reconnecting.value || activeSid.value || pc || demo) return
+  if (!demoEnabled || busy.value || reconnecting.value || activeSid.value || pc || demo) return
   keepSession = false
   teardownRtc('离线演示')
   if (signalOnline.value) void disconnectSignal()
@@ -740,7 +741,7 @@ function sendDrive(chassis: {
   steering_rad: number
   yaw_rate_rad_s: number
 }) {
-  if (snapshot.value?.nav?.active || state.value?.teaching_mask) return
+  if (snapshot.value?.nav?.active || snapshot.value?.nav?.mapping?.pending || state.value?.teaching_mask) return
   if (demo) return demo.setDrive(chassis)
   if (!epoch.value || !driveChannel || driveChannel.readyState !== 'open') return
   driveSeq += 1
@@ -834,6 +835,10 @@ export function useWanClient() {
     activeSid: readonly(activeSid),
     capabilities: readonly(capabilities),
     snapshot: readonly(snapshot),
+    mapping: computed(() => {
+      const nav = snapshot.value?.nav
+      return !!nav?.mapping?.pending || nav?.work?.robotStatus === 2 || nav?.work?.robotMapStatus === 2
+    }),
     state: readonly(state),
     backendError: readonly(backendError),
     config: computed(() => config.value),
@@ -842,10 +847,10 @@ export function useWanClient() {
     sounds: computed(() => sounds.value),
     epoch: readonly(epoch),
     controlling: computed(() => !!epoch.value),
-    online: computed(() => phase.value === 'connected' || phase.value === 'demo'),
-    demo: computed(() => phase.value === 'demo'),
+    online: computed(() => phase.value === 'connected' || (demoEnabled && phase.value === 'demo')),
+    demo: computed(() => demoEnabled && phase.value === 'demo'),
     stateExpired: readonly(stateExpired),
-    startDemo,
+    startDemo: demoEnabled ? startDemo : undefined,
     teachDemoJoint: (side: 'left_arm' | 'right_arm', index: number, rad: number) => demo?.teach(side, index, rad),
     busy: computed(() => busy.value || leaseBusy.value),
     talking: readonly(talking),

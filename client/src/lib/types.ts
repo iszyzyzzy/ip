@@ -84,7 +84,15 @@ export interface StateSnapshot {
     active: boolean
     connected: boolean
     pose?: { position: { x: number, y: number }, angle: number }
-    work?: { mapName: string, robotNavDetailStatusText: string, robotNavActionStatusText: string }
+    work?: {
+      mapName: string
+      robotStatus?: number
+      robotMapStatus?: number
+      robotNavActionStatus?: number
+      robotNavDetailStatusText: string
+      robotNavActionStatusText: string
+    }
+    mapping?: { pending: string, message: string }
   }
   dropped_drive: number
   video: MediaPhase

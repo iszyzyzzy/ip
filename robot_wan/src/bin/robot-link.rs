@@ -117,7 +117,7 @@ async fn commands(
             _ => control.call(method, params, generation).await,
         };
         // 地图 PNG 可能超过 SCTP 单条消息上限，分片只传 base64。
-        if method == "nav_query" && msg["params"]["op"] == "image"
+        if method == "nav_query" && matches!(msg["params"]["op"].as_str(), Some("image" | "live_image"))
             && let Ok(Value::String(png)) = &result {
             for part in png.as_bytes().chunks(24000) {
                 let packet = json!({"type":"map_chunk","id":msg["id"],"data":String::from_utf8_lossy(part)});

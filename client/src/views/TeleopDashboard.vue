@@ -3,19 +3,21 @@ import { computed } from 'vue'
 import { Box, PlugZap, Unplug } from 'lucide-vue-next'
 import ActionButtonRail from '@/components/dashboard/ActionButtonRail.vue'
 import ControlDeck from '@/components/dashboard/ControlDeck.vue'
-import DemoTelemetry from '@/components/dashboard/DemoTelemetry.vue'
+import Telemetry from '@/components/dashboard/DemoTelemetry.vue'
 import RobotModel from '@/components/dashboard/RobotModel.vue'
 import SystemStatusCard from '@/components/dashboard/SystemStatusCard.vue'
 import VideoStage from '@/components/dashboard/VideoStage.vue'
 import { clientConfig } from '@/lib/settings'
-import { useWanClient } from '@/lib/wan-client'
+import { demoEnabled, useWanClient } from '@/lib/wan-client'
 
 import type { ConfigShortcut } from '@/lib/types'
 
 const emit = defineEmits<{ openConfig: [shortcut?: ConfigShortcut] }>()
 const wan = useWanClient()
+const hasDemo = !!demoEnabled
 
-const title = computed(() => wan.demo.value ? 'IP机器人 · 离线演示' : 'IP机器人远程操作客户端')
+const DemoTelemetry = demoEnabled ? Telemetry : undefined
+const title = computed(() => demoEnabled && wan.demo.value ? 'IP机器人 · 离线演示' : 'IP机器人远程操作客户端')
 </script>
 
 <template>
@@ -44,7 +46,7 @@ const title = computed(() => wan.demo.value ? 'IP机器人 · 离线演示' : 'I
           <span v-if="wan.errorMessage.value" class="err-chip" @click="wan.errorMessage.value = ''">
             {{ wan.errorMessage.value }}
           </span>
-          <button v-if="!wan.online.value && !wan.reconnecting.value"
+          <button v-if="hasDemo && wan.startDemo && !wan.online.value && !wan.reconnecting.value"
             class="dv-btn dv-btn-sm" :disabled="wan.busy.value" @click="wan.startDemo()">
             <Box :size="13" /> 离线演示
           </button>
@@ -61,7 +63,7 @@ const title = computed(() => wan.demo.value ? 'IP机器人 · 离线演示' : 'I
             class="dv-btn dv-btn-sm dv-btn-warn"
             @click="wan.disconnect()"
           >
-            <Unplug :size="13" /> {{ wan.demo.value ? '退出演示' : wan.reconnecting.value ? '取消重连' : '断开' }}
+            <Unplug :size="13" /> {{ hasDemo && wan.demo.value ? '退出演示' : wan.reconnecting.value ? '取消重连' : '断开' }}
           </button>
         </div>
         <dv-decoration-8 :reverse="true" class="deco-wing" :color="['#00d8ff', '#1d6fff']" />
@@ -72,7 +74,7 @@ const title = computed(() => wan.demo.value ? 'IP机器人 · 离线演示' : 'I
       <aside class="area-left">
         <dv-border-box-12 :color="['#00d8ff', '#1d6fff']">
           <div class="left-inner">
-            <DemoTelemetry v-if="wan.demo.value" />
+            <DemoTelemetry v-if="hasDemo && wan.demo.value" />
             <template v-else>
               <RobotModel style="height: 50%" />
               <SystemStatusCard />
@@ -82,7 +84,7 @@ const title = computed(() => wan.demo.value ? 'IP机器人 · 离线演示' : 'I
       </aside>
 
       <section class="area-video">
-        <div v-if="wan.demo.value" class="stage dv-card">
+        <div v-if="hasDemo && wan.demo.value" class="stage dv-card">
           <RobotModel style="height: 100%" />
           <span v-if="wan.state.value?.latched" class="stopped">演示已急停 · 点击解锁控制继续</span>
         </div>

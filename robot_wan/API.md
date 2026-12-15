@@ -45,8 +45,9 @@ APP 音轨在全双工模式下使用 **`sendrecv`**（SDP 须包含 Opus）；�
 | --- | --- | --- |
 | `get_state` / `get_config` / `list_actions` | `{}` | `RobotState` / `ConfigSnapshot` / `ActionList` |
 | `get_ai` / `set_ai` | `{}` / `{epoch,settings:{url,model,prompt,tts,key?,clear_key?}}` | 车端设置，返回 has_key，不回传密钥 |
-| `nav_query` | `{op:"login",username,password}`、`{op:"maps"}`、`{op:"image"或"points",map}` | 登录、地图列表、图像或点位 |
-| `nav_task` | `{epoch,op,map?,id?,x?,y?,angle?,road?}` | switch / init / point / goal / pause / resume / stop |
+| `nav_query` | `{op:"login",username,password}`、`{op:"maps"}`、`{op:"image"或"points",map}`、`{op:"live_image"}` | 登录、地图列表、图像、点位或实时建图 PNG |
+| `nav_task` | `{epoch,op,map?,id?,x?,y?,angle?,road?}` | switch / init / point / goal / trail / pause / resume / stop |
+| `nav_task` | `{epoch,op:"map_start",map,bag?}`、`{epoch,op:"map_save",remark?}` 或 `{epoch,op:"map_discard"}` | 异步启动、保存或放弃建图 |
 | `list_sounds` | `{}` | 车端预制语音文件名列表 `{"names":[…]}` |
 | `speaker` | `{"sound":"问候"}` 播放音库中的 WAV，`{"volume":65}` 调车端扬声器音量 | 返回 AudioStatus。音量为 0～100，作用于当前和后续的音频；robotd 重启时恢复为 100 |
 | `acquire` | 可选 `ttl_ms`（默认 5000，范围 200..=15000）、可选 `clear_latch` | `epoch`、`ttl_ms` |
@@ -148,4 +149,6 @@ robot-link --robot-id car-01 --signal wss://robot.example.com/robot/v1/signal \
 
 ## 导航
 
-`state.v1.nav` 中 `work` 是底盘工作状态，`pose` 是栅格坐标和顺时针角度，过期分别置空。地图 PNG 用同一请求 ID 的 `{type:"map_chunk",id,data}` 依次传送 base64，最终 `reply.result.length` 为总字符数。选点 `goal` 和初始化定位 `init` 传地图名、像素栅格 x/y 与航向角；已存点 `point` 传点 ID。road=true 沿路网。任务期间暂停手动驾驶，收到停止应答后恢复。
+`state.v1.nav` 中 `work` 是底盘工作状态，`pose` 是栅格坐标和顺时针角度，过期分别置空。地图 PNG 用同一请求 ID 的 `{type:"map_chunk",id,data}` 依次传送 base64，最终 `reply.result.length` 为总字符数。选点 `goal` 和初始化定位 `init` 传地图名、像素栅格 x/y 与航向角；已存点 `point` 传点 ID。road=true 沿路网。任务期间暂停手动驾驶，收到停止应答后恢复。`trail` 传当前地图名，沿建图路径循线一次。
+
+建图操作立即返回 `{pending:op}`。请求执行中 `nav.mapping.pending` 为操作名，驾驶和其他建图操作暂停，续租照常处理。底盘应答或超时后该字段清空，`nav.mapping.message` 给出结果，待下一帧 `work` 确认是否正在建图（`robotStatus == 2` 或 `robotMapStatus == 2`）。建图中允许手动驾驶。`live_image` 取最近 3 秒内的实时 PNG，沿用地图分片协议，无新鲜图像时返回 null。

@@ -101,7 +101,7 @@ impl Control {
             let Ok(_guard) = self.nav.gate.try_lock() else {
                 continue;
             };
-            if self.nav.active() {
+            if self.nav.active() || self.nav.mapping_pending() {
                 continue;
             }
             let Some(params) = self.prepare_drive(&msg) else {
