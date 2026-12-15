@@ -101,7 +101,9 @@ def joint(name, xyz, parent=None):
 
 
 frame = joint("frame", (0, 653, 0))
-yaw = joint("yaw", (0, 308, 0), frame)
+waist = joint("waist", (0, 402, 0), frame)
+waist["axis"] = [0, 1, 0]
+yaw = joint("yaw", (0, 308, 0), waist)
 head = joint("pitch", (0, 273, 0), yaw)
 group = head
 
@@ -576,7 +578,7 @@ lock(
     [(-24, 149, 78, 0.1, 0.2), (-29, 178, 92, 3, 3), (-28, 205, 96, 2.1, 2.2), (-23, 221, 94, 0.1, 0.1)],
 )
 
-group = frame
+group = waist
 body("颈", skin, [(279, 18, 16), (306, 17, 16), (321, 20, 18)])
 
 
@@ -684,7 +686,7 @@ for s in (-1, 1):
     ball("靴扣", plum, (x + s * 15, 509, 18), (4, 5, 3))
     group = frame
 
-group = joint("jacket", (0, 322, 0), frame)
+group = joint("jacket", (0, 322, 0), waist)
 body(
     "上衣",
     coat,
@@ -750,7 +752,7 @@ for h, d in [(339, 35), (355, 33.1), (373, 35.4)]:
     ball("扣珠", plum, (0, h, d + 4), (3.8, 3.8, 3.6))
 
 for side, s in [("left", 1), ("right", -1)]:
-    group = joint(side + "_arm0", (s * 47, 330, 0), frame)
+    group = joint(side + "_arm0", (s * 47, 330, 0), waist)
     ball("肩", coat, (s * 51, 338, 0), (15.8, 17, 16))
     group = joint(side + "_arm1", (s * 53, 342, 0), group)
     tube(

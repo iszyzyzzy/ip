@@ -4,6 +4,7 @@ import { Camera, Play, Plus, RefreshCw, Trash2 } from 'lucide-vue-next'
 import type { ActionRecord } from '@/lib/types'
 import { useWanClient } from '@/lib/wan-client'
 
+import WaistPose from './WaistPose.vue'
 import HeadPose from './HeadPose.vue'
 import ServoDebugPanel from './ServoDebugPanel.vue'
 
@@ -14,10 +15,11 @@ const editing = ref<ActionRecord | null>(null)
 const name = ref('')
 const moveSeconds = ref(1.0)
 const expression = ref('')
-const include = ref({ left_arm: true, right_arm: true, neck: false })
+const include = ref({ left_arm: true, right_arm: true, neck: false, waist: false })
 
 const parts = [
   { id: 'head', label: '头部' },
+  { id: 'waist', label: '腰部' },
   { id: 'left_arm', label: '左臂' },
   { id: 'right_arm', label: '右臂' },
 ] as const
@@ -29,10 +31,16 @@ const teachArms = [
   { key: 'right_arm', bit: 2, label: '右臂' },
 ] as const
 
-watch(teaching, mask => {
+function taughtParts(mask: number) {
+  return { left_arm: !!(mask & 1), right_arm: !!(mask & 2), neck: false, waist: false }
+}
+
+watch(teaching, (mask, previous) => {
   if (mask) {
-    activePart.value = mask & 1 ? 'left_arm' : 'right_arm'
-    include.value = { left_arm: !!(mask & 1), right_arm: !!(mask & 2), neck: false }
+    const changed = mask & ~(previous ?? 0)
+    activePart.value = (changed || mask) & 1 ? 'left_arm' : 'right_arm'
+    // 先调好头腰再摆手臂时，保留已勾选的头腰。
+    include.value = { ...taughtParts(mask), neck: include.value.neck, waist: include.value.waist }
   }
 }, { immediate: true })
 
@@ -62,10 +70,11 @@ function resetNew() {
   name.value = ''
   moveSeconds.value = 1.0
   expression.value = ''
-  include.value = {
+  include.value = teaching.value ? taughtParts(teaching.value) : {
     left_arm: !!wan.config.value?.left_arm?.enabled,
     right_arm: !!wan.config.value?.right_arm?.enabled,
     neck: false,
+    waist: false,
   }
   msg.value = ''
 }
@@ -80,6 +89,7 @@ function selectPreset(record: ActionRecord) {
     left_arm: !!p?.targets.left_arm,
     right_arm: !!p?.targets.right_arm,
     neck: !!p?.targets.neck,
+    waist: !!p?.targets.waist,
   }
   msg.value = ''
 }
@@ -89,6 +99,10 @@ async function save(capturePose: boolean) {
   const key = name.value.trim()
   if (!key) {
     msg.value = '请输入预设名称'
+    return
+  }
+  if (capturePose && include.value.waist && !wan.config.value?.waist) {
+    msg.value = '车端未配置腰部，无法重新采集腰部位置'
     return
   }
   const existing = wan.actions.value.find(r => r.action.name === key)
@@ -112,6 +126,7 @@ async function save(capturePose: boolean) {
         eye_expression,
         left_arm: include.value.left_arm && !!wan.config.value?.left_arm?.enabled,
         right_arm: include.value.right_arm && !!wan.config.value?.right_arm?.enabled,
+        ...(include.value.waist && { waist: true }),
         neck: include.value.neck && !!wan.config.value?.neck?.enabled,
       })
     } else {
@@ -211,15 +226,6 @@ async function remove() {
         </button>
       </div>
 
-      <div class="row-gap">
-        <strong>手动示教</strong>
-        <button v-for="arm in teachArms" :key="arm.key" class="dv-btn dv-btn-sm"
-          :class="teaching & arm.bit ? 'dv-btn-ok' : 'dv-btn-warn'"
-          :disabled="busy || !!runningName || !wan.controlling.value || !wan.config.value?.[arm.key]?.enabled || wan.snapshot.value?.nav?.active"
-          @click="teach(arm)">
-          {{ arm.label }}{{ teaching & arm.bit ? '恢复保持' : '卸力示教' }}
-        </button>
-      </div>
       <div v-if="msg" class="msg-banner">{{ msg }}</div>
 
       <label class="field">
@@ -230,6 +236,9 @@ async function remove() {
       <div v-if="wan.config.value" class="field">
         <span>包含部位</span>
         <div class="checks">
+          <label v-if="wan.config.value.waist || include.waist">
+            <input v-model="include.waist" type="checkbox" /> 腰部
+          </label>
           <label v-if="wan.config.value?.left_arm?.enabled">
             <input v-model="include.left_arm" type="checkbox" /> 左臂
           </label>
@@ -272,13 +281,28 @@ async function remove() {
         </button>
       </div>
       <section class="pose-controls dv-card">
-        <div class="row-gap" role="group" aria-label="调姿部位">
-          <button v-for="part in parts" :key="part.id" class="dv-btn"
-            :disabled="!!teaching && part.id === 'head'"
-            :class="{ active: activePart === part.id }" :aria-pressed="activePart === part.id"
-            @click="activePart = part.id">{{ part.label }}</button>
+        <div class="pose-toolbar">
+          <div class="row-gap manual" role="group" aria-label="手动调姿">
+            <strong>手动调姿</strong>
+            <button v-for="part in parts" :key="part.id" class="dv-btn" :disabled="!!teaching"
+              :class="{ active: !teaching && activePart === part.id }" :aria-pressed="!teaching && activePart === part.id"
+              @click="activePart = part.id">{{ part.label }}</button>
+          </div>
+          <div class="row-gap" role="group" aria-label="卸力示教">
+            <button v-for="arm in teachArms" :key="arm.key" class="dv-btn"
+              :class="teaching & arm.bit ? 'dv-btn-ok' : 'dv-btn-warn'"
+              :disabled="busy || !!runningName || !wan.controlling.value || !wan.config.value?.[arm.key]?.enabled || wan.snapshot.value?.nav?.active"
+              @click="teach(arm)">
+              {{ arm.label }}{{ teaching & arm.bit ? '恢复保持' : '卸力示教' }}
+            </button>
+          </div>
+        </div>
+        <div v-if="teaching === 3" class="row-gap">
+          <button v-for="arm in teachArms" :key="arm.key" class="dv-btn dv-btn-sm"
+            :class="{ active: activePart === arm.key }" @click="activePart = arm.key">{{ arm.label }}实测</button>
         </div>
         <HeadPose v-if="activePart === 'head'" />
+        <WaistPose v-else-if="activePart === 'waist'" :seconds="moveSeconds" @moved="include.waist = true" />
         <ServoDebugPanel v-else :arm="activePart" class="pose-arms" />
       </section>
     </div>
@@ -302,7 +326,10 @@ async function remove() {
   padding: 12px;
 }
 .pose-arms { height: auto; overflow: visible; }
-.teaching { gap: 8px; }
+.pose-toolbar, .pose-toolbar .row-gap { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.pose-toolbar { justify-content: space-between; }
+.manual strong { font-size: 13px; color: var(--text-dim); margin-right: 2px; }
+.teaching .manual { filter: grayscale(1); }
 .teaching .pose-controls { padding: 8px; gap: 8px; }
 
 

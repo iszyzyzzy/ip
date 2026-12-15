@@ -59,6 +59,10 @@ message ServoTarget {
   uint32 position_pwm = 3; // 500..2500
   bool restore_hold = 4; // 显式PULR保持当前有效反馈位置，不发送位置目标
 }
+message WaistTarget {
+  optional double angle_rad = 1; // 相对标定零点，正向与模型腰轴一致
+  uint32 duration_ms = 2;
+}
 message Targets {
   ChassisTarget chassis = 1;
   NeckTarget neck = 2;
@@ -68,6 +72,7 @@ message Targets {
   eyes.v1.BlinkRequest blink = 6;
   ServoTarget servo = 7;
   optional eyes.v1.Expression eye_expression = 8;
+  WaistTarget waist = 9;
 }
 // 示教只允许显式切换，不能编入动作或预设。
 message ArmTeaching { bool right_arm = 1; bool free = 2; }
@@ -173,6 +178,7 @@ message PresetCapture {
   bool neck = 5;
   optional eyes.v1.Expression eye_expression = 6;
   uint32 move_ms = 7;
+  bool waist = 8;
 }
 message ActionRecord { uint64 revision = 1; Action action = 2; bool deleted = 3; }
 message ActionList { repeated ActionRecord actions = 1; }

@@ -9,7 +9,7 @@ robotd 是上层动作程序、调试工具和遥控程序访问底层设备的�
            │ robot.v1.RobotControl (gRPC)
            ▼
      robotd ── SQLite：配置、校准参数、动作定义
-       ├── USB CDC → H7 → CAN2：GM6020 yaw、DM4310 pitch
+       ├── USB CDC → H7 → CAN2：GM6020 偏航、DM4340 俯仰、DM4340P 腰部
        │                 CAN1：RANGER AIR
        ├── UART2 + RTS → 左臂 4 个总线舵机
        ├── UART3 + RTS → 右臂 4 个总线舵机
@@ -81,9 +81,15 @@ H7 每次连接按数据库参数设置两套位置环；眼屏每次连接应�
 
 ## 设备配置
 
-### H7 与颈部
+### H7 与头腰联动
 
-Rust 实现直接使用 H7 的 [CDC 协议](../h7/docs/protocol.md) 与 [电机接口](../h7/docs/motors.md)。实车固件 v1.2.0 使用 CAN2、1 Mbps，GM6020 ID 4，DM4310 ID 0x01、反馈 ID 0x11。数据库中的 `neck.channel` 要与 H7 固件设置一致。H7 保持 1 ms 实时位置闭环，robotd 发位置目标、停止、调参和读状态。
+Rust 实现直接使用 H7 的 [CDC 协议](../h7/docs/protocol.md) 与 [电机接口](../h7/docs/motors.md)。v1.4.0 使用 CAN2、1 Mbps，GM6020 ID 4，头部 DM4340 为 0x01/0x11，腰部 DM4340P 为 0x02/0x12（CAN ID / Master ID）。数据库中的 `neck.channel` 要与 H7 固件设置一致。H7 保持 1 ms 实时位置闭环，robotd 发位置目标、停止、调参和读状态。
+
+**升级前先核对实机参数。** 新版 robotd 连接 H7 v1.4.0 时，缺少 `neck.pitch_mit` 将暂停初始化头腰通道，旧版双轴固件仍使用原配置。robotd、robot-link 和客户端需要使用同一版 robot.proto 才能传递腰部动作。用上文的 `robotctl config`、`update-config` 读写配置：
+
+- `neck.pitch_mit` 和 `waist.mit`：分别填写驱动器实际的 `pmax`、`vmax`、`tmax`（rad、rad/s、N·m）。编码器换算要求 PMAX 为 12.5。分别校核两轴控制增益和输出限幅，速度上限不超过对应 VMAX，力矩上限不超过 TMAX。
+- `waist.axis`：字段同 `neck.pitch`，包含单独的 `tuning`。正对前方时的绝对编码角填入 `offset_rad`，`direction` 为 ±1；`min_rad`、`max_rad` 是相对正前方的可用行程，换算后不可跨越编码器回卷点。未标定时省略整个 `waist`，客户端仍可试摆。
+- 腰轴使用 `devices.waist.joint_position_rad`。头部俯仰保留已有状态键 `devices.neck.dm4310`。配置了底盘时，腰部动作要求驻车且有静止反馈；离开驻车、卸力示教、释放控制或急停会停止腰部。
 
 数据库 `neck.yaw/pitch` 包含 `min_rad`、`max_rad`、`direction`、`offset_rad` 及完整 `tuning`。换算为 `H7目标 = direction × 关节角 + offset_rad`。状态额外返回 `joint_position_rad`。实车日常目标范围为偏航 ±80°、俯仰 ±20°，以机械中点为零。启动时允许当前姿态超出日常目标范围。
 
@@ -95,7 +101,7 @@ robotctl zero-neck --mask 3
 
 ### RANGER AIR
 
-协议以用户提供的 [agv.md](../agv.md) 为准，[官方文档](https://agilexsupport.yuque.com/staff-hso6mo/rg519a/wcm8ggdfnogqogko?singleDoc=)。默认 CAN2/500 kbps，也可改为 CAN3；使用标准经典 CAN 帧，大端字节序。
+协议以用户提供的 [agv.md](../agv.md) 为准，[官方文档](https://agilexsupport.yuque.com/staff-hso6mo/rg519a/wcm8ggdfnogqogko?singleDoc=)。本项目默认 CAN1/500 kbps，也可改为 CAN3；使用标准经典 CAN 帧，大端字节序。
 
 | 帧 | robotd 行为 |
 | --- | --- |
@@ -160,7 +166,7 @@ TAS5756M 已预配置，robotd 直接打开系统 ALSA 声卡，不操作驱动�
 
 ## 动作开发
 
-动作预设（`Action.preset`）保存关节角度、可选眼屏表情和默认运动时间 `move_ms`。用 `CapturePreset` 可直接保存当前回读的姿态；它只采集选中的部件，回读失效时拒绝保存。机械臂姿态以弧度存储，执行时按当前标定换算为设备指令。
+动作预设（`Action.preset`）保存关节角度、可选眼屏表情和默认运动时间 `move_ms`。用 `CapturePreset` 可直接保存当前回读的姿态；它只采集选中的部件，回读失效时拒绝保存。勾选腰部时请求 `PresetCapture.waist=true`，保存实测角度 `targets.waist.angle_rad`，预设或序列的运动时间写入 `duration_ms`。腰部平滑插值由 H7 执行，序列自定义曲线仍作用于双臂。机械臂姿态以弧度存储，执行时按当前标定换算为设备指令。
 
 动作序列（`Action.sequence`）只引用预设，不嵌套其他序列。每一步可以覆盖预设的 `move_ms`，并在运动时间后等待 `hold_ms`；计时从目标发送完成开始。启动时展开为执行快照，随后编辑预设只影响下次执行。仍被序列引用的预设不能删除。表情在发送该步目标时切换，保持到下一次显式切换。
 

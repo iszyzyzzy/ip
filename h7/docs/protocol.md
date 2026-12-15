@@ -43,10 +43,10 @@ TX 不接受 ESI 或未知标志。FD 不允许 RTR，BRS 仅能与 FD 同用。
 | 0x04 | TX | 1～3 | can_id u32、length u8、data[length] |
 | 0x05 | STATS | 1～3 | 空 |
 | 0x06 | PING | 0 | 任意 0～78 字节 |
-| 0x10 | MOTOR_POSITION | 电机共享通道，默认 2 | mask u8、gm_position f32、dm_position f32，共 9 字节 |
-| 0x11 | MOTOR_STATUS | 同上 | 空 |
+| 0x10 | MOTOR_POSITION | 电机共享通道，默认 2 | mask u8、gm_position f32、dm_position f32，共 9 字节；含腰轴时追加 waist_position f32、duration_ms u16 |
+| 0x11 | MOTOR_STATUS | 同上 | 空查头部，单字节 4 查腰部 |
 | 0x12 | MOTOR_STOP | 同上 | mask u8 |
-| 0x13 | MOTOR_TUNE | 同上 | motor u8、六个 f32，共 25 字节 |
+| 0x13 | MOTOR_TUNE | 同上 | motor u8、六个 f32，共 25 字节；扩展格式见下 |
 | 0x14 | MOTOR_ZERO | 同上 | mask u8 |
 | 0x15 | MOTOR_HOME | 同上 | 启动为 motor u8、travel f32、effort f32、min_span f32。装入已测端点为 motor u8、raw_min f32、raw_max f32。查询为 motor u8 |
 | 0x80 | ACK | 原通道 | command_type u8、status u8、可选数据 |
@@ -92,17 +92,21 @@ RX 的 sequence 独立于命令；ACK/RX/TX_RESULT 可穿插出现，上位机�
 
 成功 ACK 的 command/status 后：firmware_major u8、minor u8、patch u8、channel_count u8（3）、max_data_length u8（64）、tx_slots u8（每路 16）、capabilities u16、board_name ASCII 剩余字节（`DM-H723`，无末尾 NUL）。
 
-capabilities bit0=经典 CAN，bit1=CAN FD，bit2=只听，bit3=内部回环，bit4=双电机位置闭环。当前固件版本 1.1.0。
+capabilities bit0=经典 CAN，bit1=CAN FD，bit2=只听，bit3=内部回环，bit4=头部位置闭环，bit5=头部寻边。v1.4.0 增加腰轴与 MIT 量程配置。
 
 ### 电机命令
 
-电机命令 flags=0，channel 必须等于 `motor_config.h` 中的共享通道。所有 f32 为 IEEE754 binary32、小端；位置单位 rad，速度 rad/s。mask bit0 选择 GM6020，bit1 选择 DM4310，仅接受 1、2、3。未选择的电机不改变目标或运行状态，其位置字段忽略。两个电机同时选中时，先检查所有目标，再同时更新；一个无效则整条指令拒绝。
+电机命令 flags=0，channel 必须等于 `motor_config.h` 中的共享通道。所有 f32 为 IEEE754 binary32、小端；位置单位 rad，速度 rad/s。mask bit0 选择 GM6020，bit1 选择俯仰，bit2 选择腰部。POSITION 和 STOP 接受 1～7，ZERO 仍为 1～3。未选择的电机不改变目标或运行状态，其位置字段忽略。多个电机同时选中时，先检查所有目标，再同时更新；一个无效则整条指令拒绝。
 
-MOTOR_POSITION 不需要提前使能命令：GM6020 必须已有新鲜反馈，DM4310 自动发送 MIT 使能帧并等待使能反馈。成功 ACK 只表示接受目标，查询 MOTOR_STATUS 获取实际位置和运行状态。目标持续有效，直到新的目标、STOP、故障或 CDC 会话结束。没有 TX_RESULT。首次反馈位置自动作为各自零点，支持连续多圈累计；反馈中断超过 100 ms 后，需要先停止并执行 MOTOR_ZERO 重新建立软件零点。
+腰部 POSITION 使用 15 字节，绝对角度以 rad 表示，运动时间 1～9999 ms。腰轴必须已配置、反馈有效且在机械范围内，H7 在使能后按三次平滑曲线推进目标。腰部 STATUS 返回单条 32 字节记录和 4 字节 missed_control_ticks。HOME 和 ZERO 仅适用于头部。
 
-MOTOR_STOP 清零 GM6020 电流、失能 DM4310。MOTOR_ZERO 要求所选电机已停止且反馈新鲜；只修改 H723 的位置参考，不写电机的硬件零点或 Flash。
+头部 MOTOR_POSITION 不需要提前使能命令：GM6020 必须已有新鲜反馈，俯仰自动发送 MIT 使能帧并等待使能反馈。成功 ACK 只表示接受目标，查询 MOTOR_STATUS 获取实际位置和运行状态。目标持续有效，直到新的目标、STOP、故障或 CDC 会话结束。没有 TX_RESULT。首次反馈位置自动作为各自零点，支持连续多圈累计；反馈中断超过 100 ms 后，需要先停止并执行 MOTOR_ZERO 重新建立软件零点。
 
-MOTOR_TUNE 的 motor=1 为 GM6020、2 为 DM4310。六个 f32 按顺序为 position_kp、velocity_kp、velocity_ki、max_velocity、max_output、max_position；只能在停止或故障状态设置。三个增益范围 0～100，max_velocity 为 (0,30] rad/s，max_output 为 (0,3] A / (0,10] Nm，max_position 为 (0,1000] rad，所有数值必须有限。max_position 是目标绝对值上限，不是机械限位检测。参数保存在 RAM。
+MOTOR_STOP 清零 GM6020 电流、失能所选达妙电机。MOTOR_ZERO 要求所选电机已停止且反馈新鲜；只修改 H723 的位置参考，不写电机的硬件零点或 Flash。
+
+扩展 MOTOR_TUNE 在原有六个参数后追加 VMAX、TMAX 两个 f32（motor=2，DM4340，33 字节）。motor=3 的 DM4340P 还要追加绝对编码角下限、上限两个 f32，合计 41 字节。PMAX 必须为 12.5 rad。VMAX、TMAX 分别要求在 (0,30] 和 (0,28] 内，输出上限不得超过 TMAX。设置后重新等待本轴反馈。
+
+原版 MOTOR_TUNE 的 motor=1 为 GM6020、2 为 DM4310。六个 f32 按顺序为 position_kp、velocity_kp、velocity_ki、max_velocity、max_output、max_position；只能在停止或故障状态设置。三个增益范围 0～100，max_velocity 为 (0,30] rad/s，max_output 为 (0,3] A / (0,10] Nm，max_position 为 (0,1000] rad，所有数值必须有限。max_position 是目标绝对值上限，不是机械限位检测。参数保存在 RAM。
 
 MOTOR_HOME 自 H7 v1.3.0 提供，INFO capabilities 的 0x20 位表示支持。仅停止时可启动单轴寻边。travel 是从启动姿态向任一方向允许的最大角度，min_span 是两端之间需要达到的最小跨度，单位均为 rad。effort 是所选轴的限流 A 或限力矩 N·m。校准期间每 100 ms 查询状态，超过 1 秒未收到查询时停止。
 
@@ -110,11 +114,11 @@ MOTOR_HOME 自 H7 v1.3.0 提供，INFO capabilities 的 0x20 位表示支持。�
 
 H7 v1.3.2 可用已确认的原始反馈端点设置机械中点。电机必须停止且有新鲜反馈，当前原始角度必须在输入的机械范围内。编码器跨界时允许 raw_max 小于 raw_min，端点按原始编码器的正方向解释。
 
-MOTOR_STATUS 成功 ACK 的 command/status 后为两个 32 字节记录，再附 missed_control_ticks u32，共 68 字节：
+头部 MOTOR_STATUS 成功 ACK 的 command/status 后为两个 32 字节记录，再附 missed_control_ticks u32，共 68 字节：
 
 | 记录偏移 | 字段 |
 | --- | --- |
-| 0 | motor u8，1=GM6020、2=DM4310 |
+| 0 | motor u8，1=GM6020、2=俯仰、3=腰部 |
 | 1 | state u8：0 停止、1 等待使能反馈、2 位置控制、3 故障停止 |
 | 2 | fault u8：0 无、1 反馈超时/失去使能、2 驱动故障、3 总线不可用、4 发送阻塞、5 CDC 断开、6 控制周期超时、7 参考失效、8 过温 |
 | 3 | temperature u8，℃；达妙取 MOS/绕组温度较高者 |

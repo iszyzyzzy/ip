@@ -342,7 +342,9 @@ impl Engine {
         self.devices = None;
         self.audio.configure(self.cfg.audio.clone());
         let result: anyhow::Result<Box<dyn Devices>> = if self.simulated {
-            Ok(Box::<Simulated>::default())
+            let mut simulation = Simulated::default();
+            simulation.waist = self.cfg.waist.as_ref().map(|_| 0.0);
+            Ok(Box::new(simulation))
         } else {
             Hardware::connect(self.cfg.clone(), self.rt.clone())
                 .map(|x| Box::new(x) as Box<dyn Devices>)
@@ -723,7 +725,7 @@ impl Engine {
                 let t = r.targets.ok_or_else(|| invalid("缺少 targets"))?;
                 validation::targets(&t, &self.cfg).map_err(invalid)?;
                 if self.teaching_mask != 0 && (t.left_arm.is_some() || t.right_arm.is_some()
-                    || t.servo.is_some() || t.neck.is_some()
+                    || t.servo.is_some() || t.neck.is_some() || t.waist.is_some()
                     || t.chassis.as_ref().is_some_and(|c| c.mode != pb::ChassisMode::Park as i32))
                 {
                     return Err(Status::failed_precondition("请先结束机械臂示教"));
@@ -739,6 +741,9 @@ impl Engine {
             }
             Op::Zero(r) => {
                 self.lease(&r.token)?;
+                if self.teaching_mask != 0 {
+                    return Err(Status::failed_precondition("请先结束机械臂示教"));
+                }
                 if !self.cfg.neck.enabled || !(1..=3).contains(&r.mask) {
                     return Err(invalid("颈部未启用或 mask 无效"));
                 }

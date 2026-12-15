@@ -255,7 +255,8 @@ impl Bridge {
         ensure!(status.len() == 20 && status[0] == 3, "机械中点未恢复");
         Ok(())
     }
-    pub fn motor_tune(&mut self, channel: u8, motor: u8, t: &crate::config::Tuning) -> Result<()> {
+    pub fn motor_tune(&mut self, channel: u8, motor: u8, t: &crate::config::Tuning,
+        mit: Option<&crate::config::Mit>, bounds: Option<[f64; 2]>) -> Result<()> {
         let mut p = vec![motor];
         for x in [
             t.position_kp,
@@ -267,13 +268,28 @@ impl Bridge {
         ] {
             p.extend((x as f32).to_le_bytes());
         }
+        if let Some(m) = mit {
+            p.extend((m.vmax as f32).to_le_bytes());
+            p.extend((m.tmax as f32).to_le_bytes());
+        }
+        if let Some(mut limits) = bounds {
+            limits.sort_by(f64::total_cmp);
+            for x in limits {
+                p.extend((x as f32).to_le_bytes());
+            }
+        }
         self.request(0x13, channel, p)?;
         Ok(())
     }
-    pub fn motor_position(&mut self, channel: u8, gm: Option<f64>, dm: Option<f64>) -> Result<()> {
+    pub fn motor_position(&mut self, channel: u8, gm: Option<f64>, dm: Option<f64>, waist: Option<(f64, u16)>) -> Result<()> {
         let mut p = vec![u8::from(gm.is_some()) | (u8::from(dm.is_some()) << 1)];
         p.extend((gm.unwrap_or(0.0) as f32).to_le_bytes());
         p.extend((dm.unwrap_or(0.0) as f32).to_le_bytes());
+        if let Some((angle, duration)) = waist {
+            p[0] |= 4;
+            p.extend((angle as f32).to_le_bytes());
+            p.extend(duration.to_le_bytes());
+        }
         self.request(0x10, channel, p)?;
         Ok(())
     }

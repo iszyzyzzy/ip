@@ -10,6 +10,8 @@ pub struct Config {
     pub h7: H7,
     pub chassis: Chassis,
     pub neck: Neck,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waist: Option<Waist>,
     pub left_arm: Arm,
     pub right_arm: Arm,
     pub eyes: Eyes,
@@ -39,6 +41,28 @@ pub struct Neck {
     pub channel: u8,
     pub yaw: Axis,
     pub pitch: Axis,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch_mit: Option<Mit>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Waist {
+    pub axis: Axis,
+    pub mit: Mit,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mit {
+    pub pmax: f64,
+    pub vmax: f64,
+    pub tmax: f64,
+}
+impl Mit {
+    fn validate(&self) -> Result<()> {
+        ensure!(self.pmax == 12.5, "编码器换算要求 PMAX=12.5 rad");
+        range(self.vmax, 0.001, 30.0, "MIT VMAX")?;
+        range(self.tmax, 0.001, 28.0, "MIT TMAX")
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -172,11 +196,25 @@ impl Config {
             "底盘反馈超时无效"
         );
         ensure!((1..=3).contains(&self.neck.channel), "颈部 CAN 通道需为 1～3");
-        for (a, output) in [(&self.neck.yaw, 3.0), (&self.neck.pitch, 10.0)] {
-            range(a.min_rad, -12.5, 12.5, "颈部下限")?;
-            range(a.max_rad, a.min_rad + 0.001, 12.5, "颈部上限")?;
-            range(a.offset_rad, -12.5, 12.5, "颈部偏置")?;
-            ensure!([-1, 1].contains(&a.direction), "颈部方向必须为 ±1");
+        if let Some(mit) = &self.neck.pitch_mit {
+            mit.validate()?;
+            ensure!(self.neck.channel == 2, "DM4340 使用 CAN2");
+        }
+        if let Some(w) = &self.waist {
+            ensure!(self.neck.enabled && self.neck.pitch_mit.is_some(), "腰部需要启用 CAN2 的 4340 云台配置");
+            w.mit.validate()?;
+            ensure!(w.axis.min_rad <= 0.0 && w.axis.max_rad >= 0.0, "腰部零位必须在行程内");
+        }
+        let axes = [(&self.neck.yaw, 3.0, 30.0), (&self.neck.pitch,
+            self.neck.pitch_mit.as_ref().map_or(10.0, |m| m.tmax),
+            self.neck.pitch_mit.as_ref().map_or(30.0, |m| m.vmax))];
+        for (a, output, speed) in axes.into_iter().chain(
+            self.waist.as_ref().map(|w| (&w.axis, w.mit.tmax, w.mit.vmax))
+        ) {
+            range(a.min_rad, -12.5, 12.5, "关节下限")?;
+            range(a.max_rad, a.min_rad + 0.001, 12.5, "关节上限")?;
+            range(a.offset_rad, -12.5, 12.5, "关节偏置")?;
+            ensure!([-1, 1].contains(&a.direction), "关节方向必须为 ±1");
             for x in [
                 a.tuning.position_kp,
                 a.tuning.velocity_kp,
@@ -184,13 +222,13 @@ impl Config {
             ] {
                 range(x, 0.0, 100.0, "控制增益")?;
             }
-            range(a.tuning.max_velocity, 0.001, 30.0, "颈部速度上限")?;
-            range(a.tuning.max_output, 0.001, output, "颈部输出上限")?;
-            range(a.tuning.max_position, 0.001, 12.5, "颈部位置上限")?;
+            range(a.tuning.max_velocity, 0.001, speed, "关节速度上限")?;
+            range(a.tuning.max_output, 0.001, output, "关节输出上限")?;
+            range(a.tuning.max_position, 0.001, 12.5, "关节位置上限")?;
             for x in [a.min_rad, a.max_rad] {
                 ensure!(
                     (x * a.direction as f64 + a.offset_rad).abs() <= a.tuning.max_position,
-                    "颈部换算后超过 H7 位置限制"
+                    "关节换算后超过 H7 位置限制"
                 );
             }
         }

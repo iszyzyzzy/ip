@@ -96,6 +96,7 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
               v-for="item in navItems"
               :key="item.id"
               class="dv-btn nav-item"
+              :disabled="item.id === 'servo' && !!wan.state.value?.teaching_mask"
               :class="{ active: section === item.id }"
               @click="section = item.id"
             >
@@ -126,6 +127,7 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
 </template>
 
 <style scoped>
+.nav-item:disabled { filter: grayscale(1); }
 .console-root {
   display: flex;
   flex-direction: column;

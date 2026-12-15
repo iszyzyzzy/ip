@@ -4,12 +4,12 @@
 #include <stdio.h>
 #include <string.h>
 
-static uint8_t frames[2][8],urgent[2],ready=1,send_result=MOTOR_SEND_OK;
-static uint32_t identifiers[2];
-static unsigned cancelled[2];
+static uint8_t frames[MOTOR_COUNT][8],urgent[MOTOR_COUNT],ready=1,send_result=MOTOR_SEND_OK;
+static uint32_t identifiers[MOTOR_COUNT];
+static unsigned cancelled[MOTOR_COUNT];
 static uint8_t send_stub(unsigned motor,uint16_t id,const uint8_t data[8],uint8_t immediate)
 {
-    assert(motor<2);
+    assert(motor<MOTOR_COUNT);
     memcpy(frames[motor],data,8);
     identifiers[motor]=id; urgent[motor]=immediate;
     return send_result;
@@ -88,7 +88,7 @@ static void check_independent_control(void)
     assert(position(3,1,-1,0)==STATUS_OK);
     motor_poll(1,1);
     assert(motor_get(0)->state==MOTOR_RUNNING && motor_get(1)->state==MOTOR_RUNNING);
-    assert(fabsf(motor_get(0)->output-(600.0f+0.001f)*12*3/16384)<0.00001f);
+    assert(fabsf(motor_get(0)->output-(60.0f*3+30.0f*0.001f)*12/16384)<0.00001f);
     assert(motor_get(1)->output==-10.0f);
     assert(motor_get(1)->integral==0);
     assert(identifiers[0]==(MOTOR_GM_ID<=4 ? 0x1feU:0x2feU) && identifiers[1]==MOTOR_DM_ID);
@@ -220,8 +220,43 @@ static void check_home(void)
     assert(motor_get(MOTOR_GM)->state==MOTOR_STOPPED && motor_get(MOTOR_GM)->output==0);
 }
 
+static void check_waist(void)
+{
+    reset();
+    assert(motor_reserved_id(2,0x02) && motor_reserved_id(2,0x302));
+    uint8_t cmd[15]={6},tune[41]={3},stop=4;
+    put_float(cmd+5,0.1f);
+    put_float(cmd+9,0.2f);
+    cmd[13]=10;
+    assert(command(CMD_MOTOR_POSITION,cmd,15,0)!=STATUS_OK);
+    const float values[]={3,1,0,1,2,2,10,28,-0.5f,0.5f};
+    for (unsigned k=0;k<10;++k) put_float(tune+1+k*4,values[k]);
+    assert(command(CMD_MOTOR_TUNE,tune,41,0)==STATUS_OK);
+    tune[0]=2;
+    assert(command(CMD_MOTOR_TUNE,tune,33,0)==STATUS_OK);
+    dm_feedback(1,0);
+    uint8_t feedback[]={0x11,0x80,0,0x7f,0xf7,0xff,31,32};
+    motor_receive(2,0x12,0,feedback,8,0);
+    assert(!motor_get(MOTOR_WAIST)->have_feedback);
+    feedback[0]=0x12;
+    motor_receive(2,0x12,0,feedback,8,0);
+    assert(command(CMD_MOTOR_POSITION,cmd,15,0)==STATUS_OK);
+    motor_poll(1,1);
+    assert(identifiers[1]==1 && identifiers[2]==2 && frames[2][4]==0 && frames[1][4]==0);
+    for (unsigned ms=2;ms<=6;++ms) motor_poll(ms,1);
+    assert(fabsf(motor_get(2)->target-0.1f)<0.001f);
+    put_float(cmd+9,0.6f); put_float(cmd+5,0.3f);
+    assert(command(CMD_MOTOR_POSITION,cmd,15,6)==STATUS_INVALID && motor_get(1)->target==0.1f);
+    proto_packet_t request={.type=CMD_MOTOR_STATUS,.channel=2,.length=1,.payload={4}},reply={0};
+    assert(motor_command(&request,&reply,6)==STATUS_OK && reply.length==38 && reply.payload[2]==3);
+    assert(command(CMD_MOTOR_STOP,&stop,1,6)==STATUS_OK);
+    motor_poll(7,1);
+    assert(frames[2][7]==0xfd && motor_get(1)->state==MOTOR_RUNNING);
+}
+
 int main(void)
 {
+    check_waist();
     check_wire_format(); check_feedback_reference(); check_independent_control();
     check_pitch_mit(); check_faults_and_arming(); check_tuning_and_status(); check_home();
     puts("电机控制检查通过：封包、独立闭环、零点恢复、端点寻边及故障停止");

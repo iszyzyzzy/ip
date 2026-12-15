@@ -52,7 +52,7 @@ APP 音轨在全双工模式下使用 **`sendrecv`**（SDP 须包含 Opus）；�
 | `acquire` | 可选 `ttl_ms`（默认 5000，范围 200..=15000）、可选 `clear_latch` | `epoch`、`ttl_ms` |
 | `renew` | `epoch` | 同接管结果，建议每 1000~1500 ms 显式发送 |
 | `release` | `epoch` | 释放控制权，底盘驻车，颈部保持 |
-| `targets` | `epoch`、`targets` | 颈部、手臂、单舵机、眼屏或眨眼目标 |
+| `targets` | `epoch`、`targets` | 颈部、腰部、手臂、单舵机、眼屏或眨眼目标 |
 | `run_action` / `cancel_action` | `epoch`，执行时另带 `name` | 接受执行或取消，完成情况看状态 |
 | `zero_neck` | `epoch`、`mask` | 设置颈部运行时零位 |
 | `update_config` / `update_eyes` | 对应的 `ConfigUpdate` / `EyesUpdate` | 变更后的配置和 revision |
@@ -141,6 +141,8 @@ robot-link --robot-id car-01 --signal wss://robot.example.com/robot/v1/signal \
 `tick` 原样回显最近 `state.v1.arm_stream.tick` 的车端单调毫秒值。车端拒绝过期租约、乱序、重复和年龄超过 350 ms 的帧，只取最新目标，最快每 50 ms 下发一次。当前舵机按 60 ms 行程执行，断流不外推；释放租约和急停仍走 robotd 停止路径。状态中的 `arm_stream.dropped` 计拒收或执行失败，不计被新帧覆盖的中间样本，`error` 为最近一次执行错误。
 
 示教切换通过可靠的 `targets` RPC，参数为 `{epoch,teaching:{right_arm:false,free:true}}`。free=false 表示在当前读数恢复保持。不能附带 targets 或写入动作序列。`RobotState.teaching_mask` 的低两位分别对应左、右臂。采集仍用 `capture_preset`。
+
+腰部使用可靠的 `targets` RPC，参数为 `{epoch,targets:{waist:{angle_rad,duration_ms}}}`，角度为相对标定零位的弧度，运动时间为 1～9999 ms。启动前须已标定并驻车，导航和卸力示教期间禁止手动下发。状态读取 `devices.waist.joint_position_rad`，采集时在 `capture_preset` 中指定 `waist:true`。不含腰部的预设不会改变该轴目标。
 
 自研无刷臂沿用关节空间接口，后续在 robotd 的臂驱动中接入 H7。插值、位置闭环和失联保持由下位机按本地周期执行，公网帧不作为控制时钟。
 

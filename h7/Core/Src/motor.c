@@ -4,12 +4,23 @@
 
 _Static_assert(MOTOR_CAN_CHANNEL>=1 && MOTOR_CAN_CHANNEL<=3,"电机 CAN 通道必须为 1～3");
 _Static_assert(MOTOR_GM_ID>=1 && MOTOR_GM_ID<=7,"GM6020 ID 必须为 1～7");
-_Static_assert(MOTOR_DM_ID>=1 && MOTOR_DM_ID<=15,"DM4310 ID 必须为 1～15，以便验证反馈低四位 ID");
+_Static_assert(MOTOR_DM_ID>=1 && MOTOR_DM_ID<=15,"俯仰 ID 必须为 1～15，以便验证反馈低四位 ID");
 _Static_assert(MOTOR_DM_FEEDBACK_ID<=0x7ff && MOTOR_DM_FEEDBACK_ID!=MOTOR_DM_ID &&
                MOTOR_DM_FEEDBACK_ID!=0x204+MOTOR_GM_ID,"电机反馈 ID 不能冲突");
+_Static_assert(MOTOR_WAIST_ID!=MOTOR_DM_ID && MOTOR_WAIST_FEEDBACK_ID!=MOTOR_DM_FEEDBACK_ID,
+               "腰部和俯仰不能共用 CAN ID");
 #define PI_F 3.14159265358979323846f
 #define GM_COMMAND_ID (MOTOR_GM_ID<=4 ? 0x1feU : 0x2feU)
 static motor_state_t motors[MOTOR_COUNT];
+typedef struct {
+    float vmax,tmax,low,high;
+} mit_profile_t;
+static mit_profile_t profile[MOTOR_COUNT];
+static bool pitch_local;
+static struct {
+    float start,goal;
+    uint32_t at_ms,duration;
+} waist_move;
 static motor_send_fn send_frame;
 static motor_bus_ready_fn bus_ready;
 static motor_cancel_fn cancel_frame;
@@ -66,14 +77,19 @@ void motor_pack_gm(uint8_t id,float current,uint8_t data[8])
     data[slot*2+1]=(uint8_t)raw;
 }
 
-void motor_pack_dm(float torque,uint8_t data[8])
+static void pack_torque(float torque,float tmax,uint8_t data[8])
 {
     /* 将电机内置 Kp/Kd 置零，位置和速度环只在 H723 上运行，避免重复闭环。 */
     uint16_t p=32767U,v=2047U;
-    uint16_t t=(uint16_t)((clamp(torque,MOTOR_DM_T_MAX)+MOTOR_DM_T_MAX)*4095.0f/(2.0f*MOTOR_DM_T_MAX));
+    uint16_t t=(uint16_t)((clamp(torque,tmax)+tmax)*4095.0f/(2.0f*tmax));
     data[0]=(uint8_t)(p>>8); data[1]=(uint8_t)p;
     data[2]=(uint8_t)(v>>4); data[3]=(uint8_t)((v&15U)<<4);
     data[4]=0; data[5]=0; data[6]=(uint8_t)(t>>8); data[7]=(uint8_t)t;
+}
+
+void motor_pack_dm(float torque,uint8_t data[8])
+{
+    pack_torque(torque,MOTOR_DM_T_MAX,data);
 }
 
 static void special_dm(uint8_t command,uint8_t data[8])
@@ -85,6 +101,10 @@ static void special_dm(uint8_t command,uint8_t data[8])
 void motor_init(motor_send_fn send,motor_bus_ready_fn ready,motor_cancel_fn cancel)
 {
     memset(motors,0,sizeof(motors));
+    memset(profile,0,sizeof(profile));
+    pitch_local=false;
+    profile[MOTOR_DM]=(mit_profile_t){MOTOR_DM_V_MAX,MOTOR_DM_T_MAX,0,0};
+    waist_move.duration=0;
     memset(homes,0,sizeof(homes));
     memset(tx_busy,0,sizeof(tx_busy));
     last_poll_ms=missed_ticks=0;
@@ -129,8 +149,7 @@ uint8_t motor_reserved_id(unsigned channel,uint32_t id)
     if (channel!=MOTOR_CAN_CHANNEL) return 0;
     /* 同一条总线不能同时接受上位机原始指令和本地闭环对同一执行器的控制。 */
     return id==0x1feU || id==0x2feU || id==0x1ffU || id==0x2ffU ||
-           id==MOTOR_DM_ID || id==MOTOR_DM_ID+0x100U ||
-           id==MOTOR_DM_ID+0x200U || id==MOTOR_DM_ID+0x300U;
+           (id<0x400U && ((id&255U)==MOTOR_DM_ID || (id&255U)==MOTOR_WAIST_ID));
 }
 
 static void update_position(motor_state_t *m,float raw,float period,uint32_t now)
@@ -166,14 +185,26 @@ void motor_receive(unsigned channel,uint32_t id,uint8_t flags,const uint8_t *dat
         m->velocity=(int16_t)((data[2]<<8)|data[3])*(2.0f*PI_F/60.0f);
         m->effort=(int16_t)((data[4]<<8)|data[5])*(3.0f/16384.0f);
         m->temperature=data[6];
-    } else if (id==MOTOR_DM_FEEDBACK_ID && (data[0]&15U)==MOTOR_DM_ID) {
-        motor_state_t *m=&motors[MOTOR_DM];
+    } else {
+        unsigned i;
+        if (id==MOTOR_DM_FEEDBACK_ID && (data[0]&15U)==MOTOR_DM_ID) i=MOTOR_DM;
+        else if (id==MOTOR_WAIST_FEEDBACK_ID && (data[0]&15U)==MOTOR_WAIST_ID) i=MOTOR_WAIST;
+        else return;
+        if (!profile[i].tmax) return;
+        motor_state_t *m=&motors[i];
         uint16_t p=(uint16_t)((data[1]<<8)|data[2]);
         uint16_t v=(uint16_t)((data[3]<<4)|(data[4]>>4));
         uint16_t t=(uint16_t)(((data[4]&15U)<<8)|data[5]);
-        update_position(m,p*(2.0f*MOTOR_DM_P_MAX/65535.0f)-MOTOR_DM_P_MAX,2.0f*MOTOR_DM_P_MAX,now);
-        m->velocity=v*(2.0f*MOTOR_DM_V_MAX/4095.0f)-MOTOR_DM_V_MAX;
-        m->effort=t*(2.0f*MOTOR_DM_T_MAX/4095.0f)-MOTOR_DM_T_MAX;
+        float raw=p*(2.0f*MOTOR_DM_P_MAX/65535.0f)-MOTOR_DM_P_MAX;
+        if (i==MOTOR_WAIST) {
+            /* 腰部限位按标定的绝对编码角计算，重启时不能把当前位置当成零位。 */
+            m->position=raw;
+            m->reference_valid=raw>=profile[i].low && raw<=profile[i].high;
+            m->have_feedback=1;
+            m->feedback_ms=now;
+        } else update_position(m,raw,2.0f*MOTOR_DM_P_MAX,now);
+        m->velocity=(v*(2.0f/4095.0f)-1)*profile[i].vmax;
+        m->effort=(t*(2.0f/4095.0f)-1)*profile[i].tmax;
         m->driver_state=data[0]>>4;
         m->temperature=data[6]>data[7] ? data[6] : data[7];
     }
@@ -190,7 +221,11 @@ static uint8_t validate_position(unsigned i,float position,uint32_t now)
     if (!isfinite(position) || fabsf(position)>m->tuning.max_position) return STATUS_INVALID;
     if (online(m,now) && !m->reference_valid) return STATUS_MOTOR_FAULT;
     if (online(m,now) && m->temperature>=MOTOR_TEMPERATURE_LIMIT) return STATUS_MOTOR_FAULT;
-    if (i==MOTOR_DM && online(m,now) && m->driver_state>1) return STATUS_MOTOR_FAULT;
+    if (i!=MOTOR_GM && online(m,now) && m->driver_state>1) return STATUS_MOTOR_FAULT;
+    if (i==MOTOR_WAIST) {
+        if (!online(m,now) || !profile[i].tmax) return STATUS_CLOSED;
+        if (position<profile[i].low || position>profile[i].high) return STATUS_INVALID;
+    }
     if (i==MOTOR_GM && !online(m,now)) return STATUS_CLOSED;
     return STATUS_OK;
 }
@@ -244,7 +279,7 @@ static uint8_t home_set_encoder_range(unsigned i,float low,float high)
 
 static uint8_t home_command(const proto_packet_t *p,proto_packet_t *out,uint32_t now)
 {
-    if ((p->length!=1 && p->length!=9 && p->length!=13) || p->payload[0]<1 || p->payload[0]>MOTOR_COUNT)
+    if ((p->length!=1 && p->length!=9 && p->length!=13) || p->payload[0]<1 || p->payload[0]>2)
         return STATUS_INVALID;
     unsigned i=p->payload[0]-1U;
     motor_home_t *home=&homes[i];
@@ -284,34 +319,46 @@ static uint8_t home_command(const proto_packet_t *p,proto_packet_t *out,uint32_t
     return STATUS_OK;
 }
 
-static void status_payload(proto_packet_t *response,uint32_t now)
+static void status_payload(proto_packet_t *response,uint32_t now,bool waist)
 {
-    response->length=70;
-    for (unsigned i=0; i<MOTOR_COUNT; ++i) {
+    response->length=waist ? 38 : 70;
+    for (unsigned i=waist ? MOTOR_WAIST : 0; i<(waist ? MOTOR_COUNT : MOTOR_WAIST); ++i) {
         const motor_state_t *m=&motors[i];
-        uint8_t *out=response->payload+2+i*32;
+        uint8_t *out=response->payload+2+(waist ? 0 : i*32);
         out[0]=(uint8_t)(i+1); out[1]=m->state; out[2]=m->fault; out[3]=m->temperature;
+        if (waist && !m->fault && m->have_feedback) {
+            if (!m->reference_valid) out[2]=MOTOR_FAULT_REFERENCE;
+            else if (m->driver_state>1) out[2]=MOTOR_FAULT_DRIVER;
+            else if (m->temperature>=MOTOR_TEMPERATURE_LIMIT) out[2]=MOTOR_FAULT_TEMPERATURE;
+        }
         put_float(out+4,m->position); put_float(out+8,m->velocity); put_float(out+12,m->effort);
         put_float(out+16,m->target); put_float(out+20,m->output);
         proto_put_u32(out+24,m->have_feedback ? now-m->feedback_ms : 0xffffffffU);
         proto_put_u32(out+28,m->tx_failures);
     }
-    proto_put_u32(response->payload+66,missed_ticks);
+    proto_put_u32(response->payload+response->length-4,missed_ticks);
 }
 
 uint8_t motor_command(const proto_packet_t *p,proto_packet_t *out,uint32_t now)
 {
     if (p->channel!=MOTOR_CAN_CHANNEL || p->flags) return STATUS_INVALID;
-    if (p->type==CMD_MOTOR_STATUS && !p->length) {
-        status_payload(out,now);
+    if (p->type==CMD_MOTOR_STATUS && (!p->length || (p->length==1 && p->payload[0]==4))) {
+        status_payload(out,now,p->length!=0);
         return STATUS_OK;
     }
     if (p->type==CMD_MOTOR_HOME) return home_command(p,out,now);
-    if (p->type==CMD_MOTOR_POSITION && p->length==9) {
+    if (p->type==CMD_MOTOR_POSITION && (p->length==9 || p->length==15)) {
         if (home_active(&homes[0]) || home_active(&homes[1])) return STATUS_BUSY;
         uint8_t mask=p->payload[0];
-        if (!mask || mask>3 || !bus_ready()) return mask && mask<=3 ? STATUS_CLOSED : STATUS_INVALID;
-        float targets[2]={get_float(p->payload+1),get_float(p->payload+5)};
+        if (!mask || mask>7 || ((mask&4)!=0)!=(p->length==15)) return STATUS_INVALID;
+        if (!bus_ready()) return STATUS_CLOSED;
+        float targets[MOTOR_COUNT]={get_float(p->payload+1),get_float(p->payload+5),0};
+        uint16_t duration=0;
+        if (mask&4) {
+            targets[MOTOR_WAIST]=get_float(p->payload+9);
+            duration=proto_get_u16(p->payload+13);
+            if (!duration || duration>9999) return STATUS_INVALID;
+        }
         for (unsigned i=0; i<MOTOR_COUNT; ++i) {
             if (mask&(1U<<i)) {
                 uint8_t status=validate_position(i,targets[i],now);
@@ -320,12 +367,18 @@ uint8_t motor_command(const proto_packet_t *p,proto_packet_t *out,uint32_t now)
         }
         for (unsigned i=0; i<MOTOR_COUNT; ++i) {
             if (!(mask&(1U<<i))) continue;
-            motors[i].target=targets[i];
+            if (i==MOTOR_WAIST) {
+                waist_move.start=motors[i].position;
+                waist_move.goal=targets[i];
+                waist_move.duration=duration;
+                waist_move.at_ms=now;
+                motors[i].target=waist_move.start;
+            } else motors[i].target=targets[i];
             motor_start(i,now);
         }
         return STATUS_OK;
     }
-    if (p->type==CMD_MOTOR_STOP && p->length==1 && p->payload[0]>=1 && p->payload[0]<=3) {
+    if (p->type==CMD_MOTOR_STOP && p->length==1 && p->payload[0]>=1 && p->payload[0]<=7) {
         motor_stop(p->payload[0],MOTOR_FAULT_NONE);
         return STATUS_OK;
     }
@@ -344,7 +397,9 @@ uint8_t motor_command(const proto_packet_t *p,proto_packet_t *out,uint32_t now)
         }
         return STATUS_OK;
     }
-    if (p->type==CMD_MOTOR_TUNE && p->length==25 && p->payload[0]>=1 && p->payload[0]<=2) {
+    if (p->type==CMD_MOTOR_TUNE &&
+        ((p->length==25 && p->payload[0]>=1 && p->payload[0]<=2) ||
+         (p->length==33 && p->payload[0]==2) || (p->length==41 && p->payload[0]==3))) {
         unsigned i=p->payload[0]-1U;
         motor_state_t *m=&motors[i];
         if (m->state==MOTOR_RUNNING || m->state==MOTOR_STARTING) return STATUS_BUSY;
@@ -353,9 +408,26 @@ uint8_t motor_command(const proto_packet_t *p,proto_packet_t *out,uint32_t now)
             values[k]=get_float(p->payload+1+k*4);
             if (!isfinite(values[k]) || values[k]<0) return STATUS_INVALID;
         }
-        float output_limit=i==MOTOR_GM ? 3.0f : MOTOR_DM_T_MAX;
+        mit_profile_t next=profile[i];
+        if (p->length>25) {
+            next.vmax=get_float(p->payload+25);
+            next.tmax=get_float(p->payload+29);
+            if (!(next.vmax>0 && next.vmax<=30 && next.tmax>0 && next.tmax<=28)) return STATUS_INVALID;
+            if (i==MOTOR_WAIST) {
+                next.low=get_float(p->payload+33);
+                next.high=get_float(p->payload+37);
+                if (!(next.low<next.high && next.low>=-values[5] && next.high<=values[5] &&
+                      values[5]<=MOTOR_DM_P_MAX && values[3]<=next.vmax)) return STATUS_INVALID;
+            }
+        }
+        float output_limit=i==MOTOR_GM ? 3.0f : next.tmax;
         if (values[0]>100 || values[1]>100 || values[2]>100 || values[3]<=0 || values[3]>30 ||
             values[4]<=0 || values[4]>output_limit || values[5]<=0 || values[5]>1000) return STATUS_INVALID;
+        if (p->length>25) {
+            if (i==MOTOR_DM) pitch_local=true;
+            profile[i]=next;
+            m->have_feedback=m->reference_valid=0;
+        }
         m->tuning=(motor_tuning_t){values[0],values[1],values[2],values[3],values[4],values[5]};
         m->integral=0;
         return STATUS_OK;
@@ -522,29 +594,39 @@ void motor_poll(uint32_t now,uint8_t session_active)
             else if (elapsed>10) motor_stop((uint8_t)(1U<<i),MOTOR_FAULT_TIMING);
             else if (online(m,now) && !m->reference_valid) motor_stop((uint8_t)(1U<<i),MOTOR_FAULT_REFERENCE);
             else if (online(m,now) && m->temperature>=MOTOR_TEMPERATURE_LIMIT) motor_stop((uint8_t)(1U<<i),MOTOR_FAULT_TEMPERATURE);
-            else if (i==MOTOR_DM && online(m,now) && m->driver_state>1) motor_stop((uint8_t)(1U<<i),MOTOR_FAULT_DRIVER);
-            else if (m->state==MOTOR_RUNNING && (!online(m,now) || (i==MOTOR_DM && m->driver_state!=1)))
+            else if (i!=MOTOR_GM && online(m,now) && m->driver_state>1) motor_stop((uint8_t)(1U<<i),MOTOR_FAULT_DRIVER);
+            else if (m->state==MOTOR_RUNNING && (!online(m,now) || (i!=MOTOR_GM && m->driver_state!=1)))
                 motor_stop((uint8_t)(1U<<i),MOTOR_FAULT_FEEDBACK);
             else if (m->state==MOTOR_STARTING && now-m->started_ms>MOTOR_ARM_TIMEOUT_MS)
                 motor_stop((uint8_t)(1U<<i),MOTOR_FAULT_FEEDBACK);
-            else if (m->state==MOTOR_STARTING && online(m,now) && m->driver_state==1)
+            else if (m->state==MOTOR_STARTING && online(m,now) && m->driver_state==1) {
                 m->state=MOTOR_RUNNING;
+                if (i==MOTOR_WAIST) {
+                    waist_move.at_ms=now;
+                    waist_move.start=m->position;
+                }
+            }
         }
         uint8_t homing=home_active(&homes[i]);
         if (homing && m->state==MOTOR_RUNNING) home_step(i,now,elapsed*0.001f);
         uint8_t data[8],urgent=0;
         if (m->state==MOTOR_RUNNING) {
+            if (i==MOTOR_WAIST && waist_move.duration) {
+                float t=fminf(1,(float)(now-waist_move.at_ms)/waist_move.duration);
+                m->target=waist_move.start+(waist_move.goal-waist_move.start)*t*t*(3-2*t);
+                if (t>=1) waist_move.duration=0;
+            }
             if (!homing) m->output=controller(m,elapsed*0.001f);
             if (i==MOTOR_GM) motor_pack_gm(MOTOR_GM_ID,m->output,data);
-            else if (!homing) pack_pitch_position(m,data);
-            else motor_pack_dm(m->output,data);
+            else if (i==MOTOR_DM && !homing && !pitch_local) pack_pitch_position(m,data);
+            else pack_torque(m->output,profile[i].tmax,data);
         } else {
             m->output=m->integral=0;
             if (i==MOTOR_GM) motor_pack_gm(MOTOR_GM_ID,0,data);
             else special_dm(m->state==MOTOR_STARTING ? 0xfc : 0xfd,data);
             urgent=1;
         }
-        uint8_t result=send_frame(i,i==MOTOR_GM ? GM_COMMAND_ID : MOTOR_DM_ID,data,urgent);
+        uint8_t result=send_frame(i,i==MOTOR_GM ? GM_COMMAND_ID : (i==MOTOR_WAIST ? MOTOR_WAIST_ID : MOTOR_DM_ID),data,urgent);
         if (result==MOTOR_SEND_OK) tx_busy[i]=0;
         else {
             ++m->tx_failures;

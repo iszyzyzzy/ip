@@ -8,6 +8,7 @@ pub fn targets(t: &pb::Targets, cfg: &Config) -> Result<()> {
     ensure!(
         t.chassis.is_some()
             || t.neck.is_some()
+            || t.waist.is_some()
             || t.left_arm.is_some()
             || t.right_arm.is_some()
             || t.eyes.is_some()
@@ -52,6 +53,13 @@ pub fn targets(t: &pb::Targets, cfg: &Config) -> Result<()> {
             "自旋/驻车不能指定速度和转角"
         );
         ensure!(c.mode != 3 || c.yaw_rate_rad_s == 0.0, "驻车模式不能运动");
+    }
+    if let Some(w) = &t.waist {
+        let Some(cfg) = &cfg.waist else { anyhow::bail!("腰部未标定") };
+        let Some(angle) = w.angle_rad else { anyhow::bail!("缺少腰部目标角度") };
+        range(angle, cfg.axis.min_rad, cfg.axis.max_rad, "腰部角度")?;
+        ensure!((1..=9999).contains(&w.duration_ms), "腰部运动时间无效");
+        ensure!(t.chassis.is_none(), "腰部与底盘不能同时下发");
     }
     if let Some(n) = &t.neck {
         ensure!(cfg.neck.enabled, "颈部已禁用");

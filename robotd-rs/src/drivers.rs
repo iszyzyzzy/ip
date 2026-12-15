@@ -30,6 +30,7 @@ pub trait Devices: Send {
 
 #[derive(Default)]
 pub struct Simulated {
+    pub waist: Option<f64>,
     events: std::collections::VecDeque<Value>,
 }
 impl Simulated {
@@ -47,6 +48,9 @@ impl Devices for Simulated {
         Ok(())
     }
     fn apply(&mut self, t: &pb::Targets) -> Result<()> {
+        if let Some(w) = t.waist {
+            self.waist = w.angle_rad;
+        }
         self.record("targets", serde_json::to_value(t)?);
         Ok(())
     }
@@ -84,7 +88,12 @@ impl Devices for Simulated {
         Ok(())
     }
     fn snapshot(&self) -> Value {
-        json!({"feedback_kind":"simulated","events":self.events})
+        let mut state = json!({"feedback_kind":"simulated","events":self.events});
+        if let Some(angle) = self.waist {
+            state["waist"] = json!({"joint_position_rad":angle,"feedback_age_ms":0,"fault":"无",
+                "feedback_time": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64()});
+        }
+        state
     }
 }
 
@@ -430,6 +439,8 @@ pub struct Hardware {
     channel_ready: [bool; 2],
     neck_configured: bool,
     neck_supported: bool,
+    extended_mit: bool,
+    waist_active: bool,
     next_eye: Instant,
     poll_index: [usize; 2],
 }
@@ -455,6 +466,8 @@ impl Hardware {
             channel_ready: [false; 2],
             neck_configured: false,
             neck_supported: false,
+            extended_mit: false,
+            waist_active: false,
             next_eye: Instant::now(),
             poll_index: [0; 2],
         };
@@ -536,6 +549,10 @@ impl Hardware {
         }
         if self.cfg.neck.enabled {
             self.offline("neck", &e);
+            if self.cfg.waist.is_some() {
+                self.offline("waist", &e);
+            }
+            self.waist_active = false;
         }
         self.retry_board = Instant::now() + RETRY;
     }
@@ -554,6 +571,7 @@ impl Hardware {
                 .and_then(|r| r)
             {
                 Ok((board, info)) => {
+                    self.extended_mit = info[..3] >= [1, 4, 0][..];
                     self.neck_supported = info[..3] >= [1, 1, 0][..];
                     self.board = Some(board);
                     self.online("h7");
@@ -590,13 +608,17 @@ impl Hardware {
             let stopped = if i == 0 {
                 b.send(self.cfg.chassis.channel, 0x111, &[0; 8])
             } else {
-                b.motor_stop(self.cfg.neck.channel, 3)
+                b.motor_stop(self.cfg.neck.channel, if self.extended_mit { 7 } else { 3 })
             };
             if let Err(stop) = stopped {
                 eprintln!("{key} 停止未确认：{stop:#}");
             }
         }
         self.offline(key, &e);
+        if i == 1 && self.cfg.waist.is_some() {
+            self.offline("waist", &e);
+            self.waist_active = false;
+        }
         if i == 1 && self.channel_ready[i] {
             self.neck_configured = false;
         }
@@ -621,10 +643,18 @@ impl Hardware {
             let channel = self.cfg.neck.channel;
             let b = self.board.as_mut().unwrap();
             if !self.neck_configured {
-                b.motor_stop(channel, 3)?;
+                ensure!(self.extended_mit || self.cfg.neck.pitch_mit.is_none(), "4340 需要 H7 v1.4.0 或更新固件");
+                ensure!(!self.extended_mit || self.cfg.neck.pitch_mit.is_some(), "请先配置 CAN2 俯仰电机的 MIT 映射范围");
+                b.motor_stop(channel, if self.extended_mit { 7 } else { 3 })?;
                 b.configure(channel, 1000000)?;
-                b.motor_tune(channel, 1, &self.cfg.neck.yaw.tuning)?;
-                b.motor_tune(channel, 2, &self.cfg.neck.pitch.tuning)?;
+                let n = &self.cfg.neck;
+                b.motor_tune(channel, 1, &n.yaw.tuning, None, None)?;
+                b.motor_tune(channel, 2, &n.pitch.tuning, n.pitch_mit.as_ref(), None)?;
+                if let Some(w) = &self.cfg.waist {
+                    let a = &w.axis;
+                    let limits = [a.min_rad, a.max_rad].map(|v| v * a.direction as f64 + a.offset_rad);
+                    b.motor_tune(channel, 3, &a.tuning, Some(&w.mit), Some(limits))?;
+                }
                 self.neck_configured = true;
             }
             if let Some(path) = std::env::var_os("ROBOTD_HEAD_ENCODERS") {
@@ -742,7 +772,30 @@ impl Hardware {
             }
         }
     }
+    fn parked(&self) -> bool {
+        if !self.cfg.chassis.enabled {
+            return true;
+        }
+        let c = &self.state["chassis"];
+        self.channel_ready[0] && ["mode", "motion"].iter().all(|k| {
+            self.times.get(*k).is_some_and(|t|
+                t.elapsed() < Duration::from_millis(self.cfg.chassis.feedback_timeout_ms))
+        }) && c["mode"]["mode"] == pb::ChassisMode::Park as i32
+           && c["mode"]["switching"] == false
+           && c["motion"]["speed_m_s"] == 0.0 && c["motion"]["yaw_rate_rad_s"] == 0.0
+    }
+    fn stop_waist(&mut self) -> Result<()> {
+        if self.waist_active {
+            let channel = self.cfg.neck.channel;
+            self.board()?.motor_stop(channel, 4)?;
+            self.waist_active = false;
+        }
+        Ok(())
+    }
     fn drive_chassis(&mut self, t: &pb::ChassisTarget) -> Result<()> {
+        if t.mode != pb::ChassisMode::Park as i32 {
+            self.stop_waist()?;
+        }
         if self.requested_mode != Some(t.mode) {
             self.can(0x111, &[0; 8])?;
             self.can(0x141, &[t.mode as u8])?;
@@ -782,16 +835,9 @@ impl Hardware {
             "位置参考失效",
             "温度超限",
         ];
-        for (i, (key, axis, unit)) in [
-            ("gm6020", &self.cfg.neck.yaw, "A"),
-            ("dm4310", &self.cfg.neck.pitch, "Nm"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let d = &data[i * 32..i * 32 + 32];
+        let decode = |d: &[u8], id: u8, axis: &crate::config::Axis, unit: &str| -> Result<Value> {
             ensure!(
-                d[0] == i as u8 + 1
+                d[0] == id
                     && (d[1] as usize) < states.len()
                     && (d[2] as usize) < faults.len(),
                 "电机状态字段错误"
@@ -800,11 +846,19 @@ impl Hardware {
                 f32::from_le_bytes(d[offset..offset + 4].try_into().unwrap()) as f64
             };
             let u = |offset: usize| u32::from_le_bytes(d[offset..offset + 4].try_into().unwrap());
-            self.state["neck"][key] = json!({"state":states[d[1] as usize],"fault":faults[d[2] as usize],"temperature_c":d[3],
+            Ok(json!({"state":states[d[1] as usize],"fault":faults[d[2] as usize],"temperature_c":d[3],
                 "position_rad":f(4),"joint_position_rad":(f(4)-axis.offset_rad)/axis.direction as f64,
                 "position_deg":f(4).to_degrees(),"velocity_rad_s":f(8),"effort":f(12),"target_rad":f(16),"output":f(20),
                 "feedback_time":SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs_f64(),
-                "effort_unit":unit,"feedback_age_ms":if u(24)==u32::MAX {None} else {Some(u(24))},"tx_failures":u(28)});
+                "effort_unit":unit,"feedback_age_ms":if u(24)==u32::MAX {None} else {Some(u(24))},"tx_failures":u(28)}))
+        };
+        self.state["neck"]["gm6020"] = decode(&data[..32], 1, &self.cfg.neck.yaw, "A")?;
+        // 已部署的客户端按 dm4310 读取俯仰，保留该协议键。
+        self.state["neck"]["dm4310"] = decode(&data[32..64], 2, &self.cfg.neck.pitch, "Nm")?;
+        if let Some(w) = &self.cfg.waist {
+            let (_, data) = self.board.as_mut().unwrap().request(0x11, channel, vec![4])?;
+            ensure!(data.len() == 36, "腰部状态长度错误");
+            self.state["waist"] = decode(&data[..32], 3, &w.axis, "Nm")?;
         }
         self.state["neck"]["missed_control_ticks"] =
             json!(u32::from_le_bytes(data[64..].try_into().unwrap()));
@@ -815,6 +869,9 @@ impl Devices for Hardware {
     fn teach(&mut self, i: usize, free: bool) -> Result<()> {
         if self.arms[i].is_none() {
             return Err(self.unavailable(ARM_NAMES[i]));
+        }
+        if free {
+            self.stop_waist()?;
         }
         let cmd = if free { "PULK" } else { "PULR" };
         self.finish_arm_pending(i)
@@ -842,7 +899,21 @@ impl Devices for Hardware {
         if t.chassis.is_some() && !self.channel_ready[0] {
             return Err(self.unavailable("chassis"));
         }
-        if let Some(n) = &t.neck {
+        if t.neck.is_some() || t.waist.is_some() {
+            let n = t.neck.unwrap_or_default();
+            let waist = if let Some(w) = t.waist {
+                if !self.parked() {
+                    return Err(DeviceOffline("腰部动作需要驻车并确认底盘静止".into()).into());
+                }
+                if !self.state["waist"]["feedback_age_ms"].as_u64().is_some_and(|ms| ms <= 100)
+                    || self.state["waist"]["fault"] != "无"
+                {
+                    return Err(self.unavailable("waist"));
+                }
+                let a = &self.cfg.waist.as_ref().context("腰部未标定")?.axis;
+                Some((w.angle_rad.context("缺少腰部角度")? * a.direction as f64 + a.offset_rad,
+                      w.duration_ms as u16))
+            } else { None };
             if !self.channel_ready[1] {
                 return Err(self.unavailable("neck"));
             }
@@ -854,8 +925,11 @@ impl Devices for Hardware {
                 .map(|v| v * self.cfg.neck.pitch.direction as f64 + self.cfg.neck.pitch.offset_rad);
             let channel = self.cfg.neck.channel;
             self.board()?
-                .motor_position(channel, yaw, pitch)
+                .motor_position(channel, yaw, pitch, waist)
                 .map_err(|e| self.channel_failed(1, e))?;
+            if waist.is_some() {
+                self.waist_active = true;
+            }
         }
         for (i, t) in [&t.left_arm, &t.right_arm].into_iter().enumerate() {
             if let Some(t) = t {
@@ -944,6 +1018,7 @@ impl Devices for Hardware {
             Ok(())
         };
         self.stop_arms();
+        self.stop_waist()?;
         parked
     }
     fn stop(&mut self) -> Result<()> {
@@ -955,8 +1030,10 @@ impl Devices for Hardware {
             });
         }
         let channel = self.cfg.neck.channel;
+        let mask = if self.extended_mit { 7 } else { 3 };
+        self.waist_active = false;
         if self.channel_ready[1]
-            && let Err(e) = self.board()?.motor_stop(channel, 3)
+            && let Err(e) = self.board()?.motor_stop(channel, mask)
         {
             self.channel_failed(1, e);
         }
@@ -1027,6 +1104,9 @@ impl Devices for Hardware {
                     .collect::<HashMap<_, _>>()
             );
             self.state["chassis"]["host_rx_dropped"] = json!(b.dropped);
+        }
+        if self.waist_active && !self.parked() {
+            self.stop_waist()?;
         }
         if self.channel_ready[1] && now >= self.next_neck {
             if let Err(e) = self.neck_status() {

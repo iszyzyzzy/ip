@@ -14,13 +14,15 @@ import { indices, type ArmSide, type Pose } from '@/lib/pose'
 const props = defineProps<{
   pose: Pose
   eyes?: EyeState
-  focus?: ArmSide | 'head'
+  focus?: ArmSide | 'head' | 'waist'
+  showFrameSwitch?: boolean
   selected?: number
   disabled?: boolean
 }>()
 const emit = defineEmits<{
   select: [index: number]
   joint: [index: number, radians: number]
+  turn: [radians: number]
   look: [yaw: number, pitch: number]
 }>()
 
@@ -56,7 +58,7 @@ function reset() {
   if (shell.value) {
     azimuth = side ? side * 0.53 : props.focus ? 0 : 0.28
     elevation = side ? 0.09 : props.focus ? 0.035 : 0.095
-    center.set(side * 0.055, side ? 1.002 : props.focus ? 1.16 : 0.726, 0)
+    center.set(side * 0.055, side ? 1.002 : props.focus === 'waist' ? 0.725 : props.focus ? 1.16 : 0.726, 0)
   } else {
     azimuth = side ? side * 0.68 : props.focus ? -0.054 : 0.42
     elevation = side ? 0.14 : props.focus ? 0.07 : 0.21
@@ -104,6 +106,8 @@ function draw() {
     let span = Math.max(shell.value ? 1.59 : 1.49, 0.91 / aspect)
     if (side) {
       span = shell.value ? Math.max(1.03, 0.89 / aspect) : Math.max(0.58, 0.6 / aspect)
+    } else if (props.focus === 'waist') {
+      span = Math.max(1.56, 0.94 / aspect)
     } else if (props.focus) {
       span = shell.value ? Math.max(0.64, 0.67 / aspect) : Math.max(0.4, 0.38 / aspect)
     }
@@ -179,6 +183,9 @@ function start(e: PointerEvent, index?: number) {
     const angle = props.pose[props.focus! + index] ?? 0
     const dir = tangent(index)
     update = (dx, dy) => emit('joint', index, angle + (dx * dir.x + dy * dir.y) / 110)
+  } else if (props.focus === 'waist' && hit === 'waist' && !props.disabled) {
+    const angle = props.pose.waist ?? 0
+    update = dx => emit('turn', angle + dx / 140)
   } else if (props.focus === 'head' && !props.disabled && (hit === 'pitch' || hit === 'yaw')) {
     const { yaw, pitch } = props.pose
     update = (dx, dy) => emit('look', yaw + dx / 140, pitch + dy / 180)
@@ -316,7 +323,7 @@ onUnmounted(() => {
       @pointerdown.prevent="start($event, i)" @click="emit('select', i)">
       {{ i + 1 }}
     </button>
-    <button class="reset switch" type="button" :disabled="loading || !renderer"
+    <button v-if="showFrameSwitch" class="reset switch" type="button" :disabled="loading || !renderer"
       :title="shell ? '切换到装配机架' : '切换到冰蓝外壳'" @click="shell = !shell; loadModel()">
       {{ shell ? '看机架' : '看外壳' }}
     </button>
@@ -372,5 +379,6 @@ canvas:active { cursor: grabbing; }
   pointer-events: none;
 }
 .handle.selected, .handle:hover { color: #ffc369; background: #49301b; }
+.handle:disabled { filter: grayscale(1); opacity: .6; cursor: default; }
 .error { display: grid; place-items: center; height: 100%; color: var(--warn); }
 </style>

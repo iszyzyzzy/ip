@@ -10,7 +10,8 @@ const status = computed(() => {
   if (!wan.online.value) return '离线 · 装配姿态'
   const count = Object.keys(pose.value).length
   if (!count) return '无反馈 · 装配姿态'
-  return count === 14 ? '实时反馈' : '部分反馈 ' + count + '/14'
+  const total = wan.config.value?.waist ? 15 : 14
+  return count === total ? '实时反馈' : `部分反馈 ${count}/${total}`
 })
 </script>
 

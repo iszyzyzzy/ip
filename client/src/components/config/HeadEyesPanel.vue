@@ -197,7 +197,7 @@ const eyeSliders = [
         <button class="dv-btn dv-btn-sm" :disabled="!wan.controlling.value" @click="blink(true, false)">眨左眼</button>
       </div>
 
-      <button class="dv-btn dv-btn-warn" :disabled="!wan.controlling.value || !wan.config.value?.neck?.enabled" @click="zeroNeck">
+      <button class="dv-btn dv-btn-warn" :disabled="!wan.controlling.value || !!wan.state.value?.teaching_mask || !wan.config.value?.neck?.enabled" @click="zeroNeck">
         设为运行时零点
       </button>
     </section>

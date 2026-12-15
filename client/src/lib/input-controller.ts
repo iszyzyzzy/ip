@@ -127,6 +127,7 @@ function tickDrive() {
 
 const headStatus = computed(() => {
   const wan = useWanClient()
+  if (wan.state.value?.teaching_mask) return '示教中'
   const neck = wan.state.value?.devices?.neck
   if (!wan.online.value || !wan.config.value?.neck?.enabled || !neck?.gm6020 || !neck.dm4310) return '无反馈'
   const states = [neck.gm6020.state, neck.dm4310.state]
@@ -138,7 +139,7 @@ const headStatus = computed(() => {
 const canCenterHead = computed(() => {
   const wan = useWanClient()
   return wan.controlling.value && !wan.state.value?.latched && !wan.state.value?.action &&
-    headStatus.value !== '无反馈' && headStatus.value !== '等待使能'
+    !wan.state.value?.teaching_mask && headStatus.value !== '无反馈' && headStatus.value !== '等待使能'
 })
 const headDisabled = computed(() => !canCenterHead.value || !!headStatus.value)
 

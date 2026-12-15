@@ -152,7 +152,7 @@ static void dispatch(const proto_packet_t *p)
     out.payload[0]=p->type;
     uint8_t status=STATUS_INVALID;
     if (p->type==CMD_INFO && p->channel==0 && !p->flags && !p->length) {
-        static const uint8_t info[]={1,3,4,3,64,16,0x3f,0,'D','M','-','H','7','2','3'};
+        static const uint8_t info[]={1,4,0,3,64,16,0x3f,0,'D','M','-','H','7','2','3'};
         memcpy(out.payload+2,info,sizeof(info));
         out.length+=sizeof(info);
         status=STATUS_OK;
@@ -293,7 +293,7 @@ static void poll_usb_tx(void)
 void bridge_poll(void)
 {
     if (seen_epoch!=session_epoch) {
-        motor_stop(3,MOTOR_FAULT_HOST);
+        motor_stop((1U<<MOTOR_COUNT)-1U,MOTOR_FAULT_HOST);
         seen_epoch=session_epoch;
         parser.used=0;
         parser.discarding=false;

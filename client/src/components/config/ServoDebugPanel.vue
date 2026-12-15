@@ -167,8 +167,8 @@ async function saveCalibration() {
     <div class="editor" :class="{ teaching }">
       <section class="preview dv-card">
         <div class="dv-section-title">
-          <span>{{ teaching ? '实测姿态' : '目标姿态' }}</span>
-          <span class="angle mono">J{{ selected + 1 }} · {{ (rows[selected].angle * 180 / Math.PI).toFixed(1) }}°</span>
+          <span>{{ teaching ? (side === 'left_arm' ? '左臂实测' : '右臂实测') : '目标姿态' }}</span>
+          <span v-if="!teaching || rows[selected].fresh" class="angle mono">J{{ selected + 1 }} · {{ (rows[selected].angle * 180 / Math.PI).toFixed(1) }}°</span>
         </div>
         <PoseView :pose="teaching ? pose : target" :disabled="teaching" :eyes="devices?.eyes" :focus="side" :selected="selected" @select="selected = $event" @joint="drag" />
         <div v-if="!teaching" class="hint">{{ wan.controlling.value ? '滑条松手即发送；拖模型试摆后点「移动」' : '拖动臂段或编号试摆，拖空白处旋转视角' }}</div>
@@ -180,7 +180,7 @@ async function saveCalibration() {
           <div class="joint-heading">
             <strong>J{{ row.index + 1 }} · {{ labels[row.index] }}</strong>
             <span class="hint">ID {{ row.joint.id }}</span>
-            <span class="mono angle">{{ (row.angle * 180 / Math.PI).toFixed(1) }}°</span>
+            <span v-if="!teaching || row.fresh" class="mono angle">{{ (row.angle * 180 / Math.PI).toFixed(1) }}°</span>
             <span v-if="armConfig" class="feedback" :class="{ 'ok-txt': row.fresh }">
               {{ row.fresh ? '实测 ' + row.feedback.pwm : (row.feedback?.error || '无反馈') }}
             </span>

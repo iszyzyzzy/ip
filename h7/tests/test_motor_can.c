@@ -13,7 +13,7 @@ uint32_t HAL_FDCAN_AddMessageToTxBuffer(FDCAN_HandleTypeDef *h,const FDCAN_TxHea
 {
     assert(h==&board_can[MOTOR_CAN_CHANNEL-1]);
     /* 与库内 POSITION_VAL(BufferIndex) 一致，这里检查单个位而非从零开始的编号。 */
-    assert(mask==1 || mask==2); assert(!(pending&mask));
+    assert(mask==1 || mask==2 || mask==4); assert(!(pending&mask));
     assert(header->DataLength==FDCAN_DLC_BYTES_8 && header->TxEventFifoControl==FDCAN_NO_TX_EVENTS);
     (void)data; last_write=mask; ++writes;
     return HAL_OK;
@@ -35,6 +35,7 @@ int main(void)
     assert(motor_can_send(0,0x1fe,data,0)==MOTOR_SEND_BUSY && last_cancel==1 && writes==2);
     motor_can_cancel(1); assert(last_cancel==2);
     pending=0; assert(motor_can_send(1,1,data,0)==MOTOR_SEND_OK && last_write==2);
+    assert(motor_can_send(MOTOR_WAIST,2,data,0)==MOTOR_SEND_OK && last_request==4);
     registers.PSR=FDCAN_PSR_BO; assert(!motor_can_ready());
     registers.PSR=0; h->Init.FrameFormat=1; assert(!motor_can_ready());
     h->Init.FrameFormat=0; h->Init.NominalPrescaler=12; assert(!motor_can_ready());

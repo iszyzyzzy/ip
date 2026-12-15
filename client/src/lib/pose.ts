@@ -56,6 +56,11 @@ export function usePoseFeedback() {
         angles[name] = motor.joint_position_rad
       }
     }
+    const waist = d.waist
+    if (Number.isFinite(waist?.joint_position_rad) && waist.feedback_age_ms != null &&
+        waist.feedback_age_ms <= 100 && waist.fault === '无') {
+      angles.waist = waist.joint_position_rad
+    }
     for (const side of ['left_arm', 'right_arm']) {
       for (const i of indices) {
         const j = d[side]?.[i]

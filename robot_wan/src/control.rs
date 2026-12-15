@@ -308,7 +308,9 @@ impl Control {
             self.nav.cancel().await.map_err(unavailable)?;
         }
         if self.nav.active()
-            && (matches!(method, "run_action" | "update_config") || params.contains_key("teaching"))
+            && (matches!(method, "run_action" | "update_config")
+                || params.contains_key("teaching")
+                || params.get("targets").and_then(|t| t.get("waist")).is_some())
         {
             return Err(ApiError::new("FAILED_PRECONDITION", "请先停止导航"));
         }

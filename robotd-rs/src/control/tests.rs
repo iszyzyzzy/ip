@@ -424,3 +424,55 @@ async fn teaching_blocks_motion_until_explicit_hold() {
     e.process(teach(false)).unwrap();
     e.process(motion()).unwrap();
 }
+
+#[tokio::test]
+async fn waist_capture_and_sequence_use_position_and_step_time() {
+    let mut e = new_test_engine();
+    let mut cfg = e.cfg.value();
+    let mut req = pb::TargetRequest {
+        targets: Some(pb::Targets {
+            waist: Some(pb::WaistTarget { angle_rad: Some(0.25), duration_ms: 100 }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    assert!(validation::targets(req.targets.as_ref().unwrap(), &e.cfg).is_err());
+
+    let mit = serde_json::json!({"pmax":12.5, "vmax":10, "tmax":28});
+    cfg["neck"]["pitch_mit"] = mit.clone();
+    cfg["neck"]["pitch"]["tuning"]["max_velocity"] = 1.into();
+    cfg["waist"] = serde_json::json!({"axis":cfg["neck"]["pitch"], "mit":mit});
+    e.cfg = Config::parse(cfg).unwrap();
+    e.reconnect();
+    let Reply::Lease(l) = e.process(Op::Acquire(pb::AcquireRequest {
+        owner: "腰部测试".into(), ttl_ms: 3000, clear_latch: false,
+    })).unwrap() else { panic!("缺少控制租约") };
+    req.token = l.token.clone();
+    e.teaching_mask = 1;
+    assert_eq!(expect_err(e.process(Op::Targets(req.clone()))).code(), tonic::Code::FailedPrecondition);
+    e.teaching_mask = 0;
+    e.process(Op::Targets(req.clone())).unwrap();
+    let capture = pb::PresetCapture {
+        name: "转身".into(), waist: true, move_ms: 400, ..Default::default()
+    };
+    let stale = serde_json::json!({"waist":{"joint_position_rad":0.25,"feedback_time":8,
+        "feedback_age_ms":101,"fault":"无"}});
+    assert!(crate::actions::capture(&capture, &stale, 8.1).is_err());
+    e.process(Op::Capture(capture)).unwrap();
+    req.targets.as_mut().unwrap().waist.as_mut().unwrap().angle_rad = Some(0.0);
+    e.process(Op::Targets(req.clone())).unwrap();
+    req.targets.as_mut().unwrap().waist.as_mut().unwrap().angle_rad = Some(1.0);
+    assert!(e.process(Op::Targets(req)).is_err());
+
+    let action = serde_json::from_value(serde_json::json!({
+        "name":"迎宾","sequence":{"steps":[{"preset":"转身","move_ms":800}]}
+    })).unwrap();
+    e.put_action(action, 0).unwrap();
+    e.process(Op::Run(pb::RunRequest {token:l.token, name:"迎宾".into()})).unwrap();
+    e.tick();
+    let state = e.devices.as_ref().unwrap().snapshot();
+    assert_eq!(state["waist"]["joint_position_rad"], 0.25);
+    let last = state["events"].as_array().unwrap().last().unwrap();
+    let targets: pb::Targets = serde_json::from_value(last["value"].clone()).unwrap();
+    assert_eq!(targets.waist.unwrap().duration_ms, 800);
+}

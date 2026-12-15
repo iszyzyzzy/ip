@@ -125,6 +125,7 @@ export interface ActionPreset {
     eye_expression?: string
     left_arm?: { joint_rad: number[], duration_ms: number }
     right_arm?: { joint_rad: number[], duration_ms: number }
+    waist?: { angle_rad: number, duration_ms: number }
     neck?: { yaw_rad?: number, pitch_rad?: number }
   }
 }
