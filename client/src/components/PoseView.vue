@@ -2,11 +2,12 @@
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { RotateCcw } from 'lucide-vue-next'
 import {
-  type BufferGeometry, DirectionalLight, DoubleSide, HemisphereLight, MathUtils, Mesh, MeshStandardMaterial,
+  DirectionalLight, DoubleSide, HemisphereLight, MathUtils, Mesh, MeshStandardMaterial, type Object3D,
   OrthographicCamera, Raycaster, Scene, Vector2, Vector3, WebGLRenderer,
 } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import modelUrl from '@/assets/robot.glb?url'
+import frameUrl from '@/assets/robot.glb?url'
+import shellUrl from '../../../model/IP-Shell.glb?url'
 import { type EyeState, loadEyeLayers, mountEyes } from '@/lib/eye-screen'
 import { indices, type ArmSide, type Pose } from '@/lib/pose'
 
@@ -30,8 +31,13 @@ const scene = new Scene()
 const camera = new OrthographicCamera(-1, 1, 1, -1, 0.01, 8)
 const center = new Vector3()
 const ray = new Raycaster()
-const parts = new Map<string, Mesh<BufferGeometry, MeshStandardMaterial>>()
+const shell = ref(true)
+const loading = ref(false)
+const parts = new Map<string, Object3D>()
+const armMeshes = new Map<Mesh, { owner: string, material: MeshStandardMaterial }>()
+const highlight = new MeshStandardMaterial({ color: 0xffc476, emissive: 0x783200 })
 const axes = new Map<string, Vector3>()
+let model: Object3D | undefined
 let renderer: WebGLRenderer | undefined
 let screens: ReturnType<typeof mountEyes> | undefined
 let observer: ResizeObserver
@@ -47,9 +53,15 @@ function armSide() {
 
 function reset() {
   const side = armSide()
-  azimuth = side ? side * 0.68 : props.focus ? -0.054 : 0.42
-  elevation = side ? 0.14 : props.focus ? 0.07 : 0.21
-  center.set(side * 0.108, side ? -0.127 : props.focus ? 0.135 : -0.36, 0)
+  if (shell.value) {
+    azimuth = side ? side * 0.53 : props.focus ? 0 : 0.28
+    elevation = side ? 0.09 : props.focus ? 0.035 : 0.095
+    center.set(side * 0.055, side ? 1.002 : props.focus ? 1.16 : 0.726, 0)
+  } else {
+    azimuth = side ? side * 0.68 : props.focus ? -0.054 : 0.42
+    elevation = side ? 0.14 : props.focus ? 0.07 : 0.21
+    center.set(side * 0.108, side ? -0.127 : props.focus ? 0.135 : -0.36, 0)
+  }
   camera.zoom = 1
   draw()
 }
@@ -88,8 +100,13 @@ function draw() {
     if (!renderer || !width || !height) return
     const side = armSide()
     const aspect = width / height
-    const span = side ? Math.max(0.58, 0.6 / aspect)
-      : props.focus ? Math.max(0.4, 0.38 / aspect) : Math.max(1.49, 0.86 / aspect)
+    // 外壳试摆时保留整张脸和两肩，举手后仍能看清手腕。
+    let span = Math.max(shell.value ? 1.59 : 1.49, 0.91 / aspect)
+    if (side) {
+      span = shell.value ? Math.max(1.03, 0.89 / aspect) : Math.max(0.58, 0.6 / aspect)
+    } else if (props.focus) {
+      span = shell.value ? Math.max(0.64, 0.67 / aspect) : Math.max(0.4, 0.38 / aspect)
+    }
     camera.top = span / 2
     camera.bottom = -camera.top
     camera.right = camera.top * aspect
@@ -101,9 +118,10 @@ function draw() {
     for (const [name, axis] of axes) {
       const part = parts.get(name)!
       part.quaternion.setFromAxisAngle(axis, props.pose[name] ?? 0)
-      const selected = side && name === props.focus! + props.selected
-      part.material.color.setHex(selected ? 0xffc476 : 0xffffff)
-      part.material.emissive.setHex(selected ? 0x783200 : 0)
+    }
+    const selected = side ? props.focus! + props.selected : ''
+    for (const [mesh, { owner, material }] of armMeshes) {
+      mesh.material = owner === selected ? highlight : material
     }
     renderer.render(scene, camera)
     if (side && parts.size) {
@@ -140,12 +158,19 @@ function tangent(index: number) {
 type Gesture = (dx: number, dy: number) => void
 let gesture: Gesture | undefined
 
+// 外壳把衣袖、袖口和手指拆成子网格。拾取和高亮都属于最近一级关节。
+function jointOf(node?: Object3D): string | undefined {
+  for (let part = node; part; part = part.parent ?? undefined) {
+    if (part.userData.axis) return part.name
+  }
+}
+
 function start(e: PointerEvent, index?: number) {
   if (e.button !== 0 || !e.isPrimary) return
   const el = canvas.value!
   const rect = el.getBoundingClientRect()
   ray.setFromCamera(new Vector2(2 * (e.clientX - rect.left) / width - 1, 1 - 2 * (e.clientY - rect.top) / height), camera)
-  const hit = ray.intersectObjects(scene.children)[0]?.object.name
+  const hit = jointOf(ray.intersectObjects(scene.children)[0]?.object)
   if (index == null && armSide() && hit?.startsWith(props.focus!)) index = Number(hit.at(-1))
 
   let update: Gesture
@@ -154,7 +179,7 @@ function start(e: PointerEvent, index?: number) {
     const angle = props.pose[props.focus! + index] ?? 0
     const dir = tangent(index)
     update = (dx, dy) => emit('joint', index, angle + (dx * dir.x + dy * dir.y) / 110)
-  } else if (props.focus === 'head' && !props.disabled && (hit === 'pitch' || hit === 'yaw' || hit?.startsWith('eye_'))) {
+  } else if (props.focus === 'head' && !props.disabled && (hit === 'pitch' || hit === 'yaw')) {
     const { yaw, pitch } = props.pose
     update = (dx, dy) => emit('look', yaw + dx / 140, pitch + dy / 180)
   } else {
@@ -184,37 +209,87 @@ watch(() => props.eyes, eyes => {
   draw()
 })
 
-onMounted(async () => {
+function disposeModel(root: Object3D) {
+  root.traverse(node => {
+    if (!(node instanceof Mesh)) return
+    node.geometry.dispose()
+    const material = armMeshes.get(node)?.material ?? node.material
+    material.map?.dispose()
+    material.dispose()
+  })
+}
+
+function clearModel() {
+  if (model) {
+    scene.remove(model)
+    disposeModel(model)
+    model = undefined
+  }
+  screens?.dispose()
+  screens = undefined
+  parts.clear()
+  axes.clear()
+  armMeshes.clear()
+  handles.value = []
+}
+
+async function loadModel() {
+  loading.value = true
+  error.value = ''
+  gesture = undefined
+  clearModel()
+  reset()
+  try {
+    const [gltf, layers] = await Promise.all([
+      new GLTFLoader().loadAsync(shell.value ? shellUrl : frameUrl), loadEyeLayers(),
+    ])
+    if (!renderer) {
+      disposeModel(gltf.scene)
+      layers.forEach(t => t.dispose())
+      return
+    }
+    model = gltf.scene
+    model.traverse(node => {
+      if (node.userData.axis) {
+        parts.set(node.name, node)
+        axes.set(node.name, new Vector3().fromArray(node.userData.axis).normalize())
+      }
+      if (!(node instanceof Mesh)) return
+      if (!shell.value) {
+        node.material.side = DoubleSide
+        node.material.metalness = 0.12
+        node.material.roughness = 0.62
+      }
+      const owner = jointOf(node)
+      if (owner?.includes('_arm')) armMeshes.set(node, { owner, material: node.material })
+    })
+    screens = mountEyes(model, layers, shell.value)
+    screens.update(props.eyes)
+    scene.add(model)
+    draw()
+  } catch (err) {
+    clearModel()
+    error.value = '无法显示 3D 模型'
+    console.error(error.value, err)
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(() => {
   try {
     renderer = new WebGLRenderer({ canvas: canvas.value, antialias: true, alpha: true })
     renderer.setPixelRatio(MathUtils.clamp(window.devicePixelRatio, 1.5, 2))
-    const key = new DirectionalLight(0xfff9ed, 2.2)
-    key.position.set(3, 5, 4)
-    const rim = new DirectionalLight(0x72dfff, 2.6)
-    rim.position.set(-3, 1, -3)
-    scene.add(new HemisphereLight(0xe0f5ff, 0x869dcc, 1.8), key, rim)
+    const key = new DirectionalLight(0xfff5ec, 1.31)
+    key.position.set(-3, 5, 4)
+    const rim = new DirectionalLight(0x96dfff, 1.62)
+    rim.position.set(3, 1, -3)
+    scene.add(new HemisphereLight(0xf1f6ff, 0xebe7f4, 2.14), key, rim)
     observer = new ResizeObserver(resize)
     observer.observe(canvas.value!)
-    reset()
-
-    const [model, layers] = await Promise.all([new GLTFLoader().loadAsync(modelUrl), loadEyeLayers()])
-    if (!renderer) return
-    model.scene.traverse(part => {
-      if (!(part instanceof Mesh)) return
-      parts.set(part.name, part)
-      const material = part.material.clone()
-      material.side = DoubleSide
-      material.metalness = 0.12
-      material.roughness = 0.62
-      part.material = material
-      if (part.userData.axis) axes.set(part.name, new Vector3().fromArray(part.userData.axis).normalize())
-    })
-    screens = mountEyes(model.scene, layers)
-    screens.update(props.eyes)
-    scene.add(model.scene)
-    draw()
+    void loadModel()
   } catch (err) {
-    error.value = '无法显示 3D 模型'
+    error.value = '无法启动 3D 预览'
     console.error(error.value, err)
   }
 })
@@ -222,11 +297,8 @@ onMounted(async () => {
 onUnmounted(() => {
   observer?.disconnect()
   cancelAnimationFrame(frame)
-  for (const part of parts.values()) {
-    part.geometry.dispose()
-    part.material.dispose()
-  }
-  screens?.dispose()
+  clearModel()
+  highlight.dispose()
   renderer?.dispose()
   renderer = undefined
 })
@@ -243,6 +315,10 @@ onUnmounted(() => {
       :aria-label="'调整关节 ' + (i + 1)" :disabled="disabled"
       @pointerdown.prevent="start($event, i)" @click="emit('select', i)">
       {{ i + 1 }}
+    </button>
+    <button class="reset switch" type="button" :disabled="loading || !renderer"
+      :title="shell ? '切换到装配机架' : '切换到冰蓝外壳'" @click="shell = !shell; loadModel()">
+      {{ shell ? '看机架' : '看外壳' }}
     </button>
     <button v-if="!error" class="reset" title="恢复视角" aria-label="恢复视角" @click="reset">
       <RotateCcw :size="15" />
@@ -271,6 +347,7 @@ canvas:active { cursor: grabbing; }
   cursor: pointer;
 }
 .reset { top: 4px; right: 4px; padding: 5px; border-radius: 4px; }
+.switch { left: 4px; right: auto; height: 27px; font-size: 12px; padding: 0 8px; }
 .reset:hover { border-color: var(--cyan); }
 .handle {
   transform: translate(-50%, -50%);
