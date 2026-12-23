@@ -28,7 +28,7 @@ const LEASE_TTL_MS = 5000
 const RENEW_INTERVAL_MS = 1200
 const RPC_TIMEOUT_MS = 5000
 const VIDEO_FREEZE_MS = 1200
-const VIDEO_RECOVER_MS = 2400
+const VIDEO_RECOVER_MS = 5000
 let lastVideoRecovery = 0
 
 const phase = ref<ConnectionPhase>('idle')
@@ -336,8 +336,7 @@ function startStatsPolling(gen: number) {
   let liveSince = 0
   let reading = false
 
-  statsTimer = window.setInterval(async () => {
-    if (gen !== sessionGen || !pc || !keepSession) return
+  function checkVideo() {
     // 拔线后数据通道可能先恢复，不能用遥测心跳代替视频解码进度。
     const now = Date.now()
     const video = snapshot.value?.video
@@ -345,7 +344,7 @@ function startStatsPolling(gen: number) {
       liveSince ||= now
       const stalled = now - Math.max(liveSince, lastVideoFrameAt.value)
       videoFrozen.value = stalled >= VIDEO_FREEZE_MS
-      const deadline = video === 'starting' ? 9000 : prevFramesDecoded ? VIDEO_RECOVER_MS : 5000
+      const deadline = video === 'starting' ? 9000 : VIDEO_RECOVER_MS
       if (stalled >= deadline &&
           now - lastVideoRecovery > 12000 && !busy.value) {
         lastVideoRecovery = now
@@ -356,7 +355,11 @@ function startStatsPolling(gen: number) {
       liveSince = 0
       videoFrozen.value = false
     }
-    if (reading) return
+  }
+
+  statsTimer = window.setInterval(async () => {
+    if (gen !== sessionGen || !pc || !keepSession) return
+    if (reading) return checkVideo()
     reading = true
     try {
       const report = await pc.getStats()
@@ -425,6 +428,8 @@ function startStatsPolling(gen: number) {
       // 忽略统计读取瞬时异常。
     } finally {
       reading = false
+      // 同一轮刚恢复的帧应先计入，否则弱网卡顿结束时反而会拆掉会话。
+      if (gen === sessionGen && keepSession) checkVideo()
     }
   }, 250)
 }
@@ -670,7 +675,11 @@ async function connect(retry = false) {
         startStatsPolling(gen)
       } else if (peer.connectionState === 'disconnected') {
         clearTimeout(pathTimer)
-        pathTimer = window.setTimeout(() => { if (gen === sessionGen && keepSession) lostPath('链路已中断') }, 1800)
+        pathTimer = window.setTimeout(() => {
+          if (gen === sessionGen && keepSession && peer.connectionState === 'disconnected') {
+            lostPath('链路已中断')
+          }
+        }, 4500)
       } else if (peer.connectionState === 'failed' || peer.connectionState === 'closed') {
         lostPath('WebRTC 连接已断开')
       }
@@ -954,6 +963,9 @@ export function useWanClient() {
     remoteAudioStream: readonly(remoteAudioStream),
     lastStateAt: readonly(lastStateAt),
     lastVideoFrameAt: readonly(lastVideoFrameAt),
+    noteVideoFrame(stream: MediaStream) {
+      if (stream === remoteVideoStream.value) lastVideoFrameAt.value = Date.now()
+    },
     videoFrozen: readonly(videoFrozen),
     rtcStats: readonly(rtcStats),
     connect,

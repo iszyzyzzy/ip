@@ -13,11 +13,13 @@ const coverMode = ref(false)
 watchEffect(cleanup => {
   const el = videoEl.value
   if (!el) return
-  el.srcObject = wan.remoteVideoStream.value
-  if (!el.srcObject || !el.requestVideoFrameCallback) return
+  const stream = wan.remoteVideoStream.value
+  el.srcObject = stream
+  if (!stream || !el.requestVideoFrameCallback) return
   // receiveTime 是最后一个分包的接收时刻，不能把这段耗时当作相机到屏幕的总延迟。
   let sum = 0, count = 0, start = performance.now()
   const measure: VideoFrameRequestCallback = (now, frame) => {
+    wan.noteVideoFrame(stream)
     if (frame.receiveTime != null && frame.expectedDisplayTime >= frame.receiveTime) {
       sum += frame.expectedDisplayTime - frame.receiveTime
       count++
