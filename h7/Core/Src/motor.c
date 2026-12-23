@@ -128,8 +128,7 @@ void motor_init(motor_send_fn send,motor_bus_ready_fn ready,motor_cancel_fn canc
     last_poll_ms=missed_ticks=0;
     send_frame=send; bus_ready=ready; cancel_frame=cancel;
     motors[MOTOR_GM].tuning=(motor_tuning_t){12,60.0f*3/16384,30.0f/16384,20,3,12.5f};
-    /* 腰轴复用俯仰的串级控制器，按实测静摩擦留出启动余量。 */
-    motors[MOTOR_WAIST].tuning=(motor_tuning_t){80.0f/3.5f,3.5f,0,0.8f,2.0f,PI_F/2};
+    motors[MOTOR_WAIST].tuning=(motor_tuning_t){80.0f/3.5f,3.5f,12.0f,0.8f,2.0f,PI_F/2};
     motors[MOTOR_DM].tuning=(motor_tuning_t){20.0f/3.5f,3.5f,0,10,10,12.5f};
 }
 const motor_state_t *motor_get(unsigned motor) { return motor<MOTOR_COUNT ? &motors[motor] : NULL; }
@@ -458,7 +457,21 @@ static float controller(motor_state_t *m,float dt)
         float load=clamp((fabsf(delta)-0.00175f)/0.00524f,1.0f);
         float slow=1.0f-clamp(fabsf(m->velocity)/0.20f,1.0f);
         float assist=copysignf(0.35f*fmaxf(0,load)*slow,delta);
-        return clamp(m->tuning.velocity_kp*error+assist,m->tuning.max_output);
+        /*
+         * 匀速段实测阻力约 1.3～1.4 N·m。只在巡航时学习负载，
+         * 减速时随速度指令撤掉积分，避免到位后继续推或反向时带入旧力矩。
+         */
+        float limit=1.4f*fabsf(velocity)/m->tuning.max_velocity;
+        if (m->integral*velocity<=0) m->integral=0;
+        m->integral=clamp(m->integral,limit);
+        float base=m->tuning.velocity_kp*error+assist;
+        if (fabsf(demand)>=m->tuning.max_velocity) {
+            float next=clamp(m->integral+m->tuning.velocity_ki*error*dt,limit);
+            if (next*velocity<0) next=0;
+            if (fabsf(base+next)<=m->tuning.max_output || (base+next)*error<0)
+                m->integral=next;
+        }
+        return clamp(base+m->integral,m->tuning.max_output);
     }
     float integral=clamp(m->integral+m->tuning.velocity_ki*error*dt,m->tuning.max_output);
     float value=m->tuning.velocity_kp*error+integral;

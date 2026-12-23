@@ -226,6 +226,36 @@ static void check_home(void)
     assert(motor_get(MOTOR_GM)->state==MOTOR_STOPPED && motor_get(MOTOR_GM)->output==0);
 }
 
+static void check_waist_pi(void)
+{
+    reset();
+    proto_packet_t p={.type=CMD_WAIST,.channel=2,.length=6},out={0};
+    uint8_t feedback[8]={1,0x80,0,0x7f,0xf7,255,30,30};
+    motor_receive(2,0x11,0,feedback,8,1);
+    assert(waist_reference(32768,12.5f,1)==STATUS_OK);
+    put_float(p.payload,0.8f);
+    assert(motor_command(&p,&out,1)==STATUS_OK);
+    const motor_state_t *m=motor_get(2);
+    feedback[0]=0x11;
+    for (unsigned t=2;t<=220;t++) {
+        if (t==21) { feedback[3]=0x85; feedback[4]=0x27; } /* 约 0.40 rad/s */
+        motor_receive(2,0x11,0,feedback,8,t);
+        motor_poll(t,1);
+        assert(fabsf(m->output)<=2.0f);
+        if (t==20) assert(m->integral==0);
+        if (t==100) assert(m->integral>0.35f && m->output>1.7f);
+    }
+    assert(m->integral>0.55f && m->integral<0.65f);
+    put_float(p.payload,0.001f);
+    assert(motor_command(&p,&out,221)==STATUS_OK);
+    motor_poll(221,1);
+    assert(m->integral<0.05f && m->output<0);
+    put_float(p.payload,-0.8f);
+    assert(motor_command(&p,&out,222)==STATUS_OK);
+    motor_poll(222,1);
+    assert(m->integral==0 && m->output==-2.0f);
+}
+
 static void check_waist(void)
 {
     reset();
@@ -265,6 +295,7 @@ static void check_waist(void)
 int main(void)
 {
     check_waist();
+    check_waist_pi();
     check_wire_format(); check_feedback_reference(); check_independent_control();
     check_pitch_mit(); check_faults_and_arming(); check_tuning_and_status(); check_home();
     puts("电机控制检查通过：封包、独立闭环、零点恢复、端点寻边及故障停止");
