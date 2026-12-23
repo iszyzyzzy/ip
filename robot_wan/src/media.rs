@@ -97,13 +97,18 @@ async fn capture(
     } else {
         command.arg("-re");
     }
+    // 实车摄像头倒装；测试图保持原方向。
+    let mut filter = format!("scale={}", settings.size.replace('x', ":"));
+    if format == "v4l2" {
+        filter.push_str(",hflip,vflip");
+    }
     let mut child = command
         .args([
             "-i",
             source,
             "-an",
             "-vf",
-            &format!("scale={}", settings.size.replace('x', ":")),
+            &filter,
             "-r",
             &settings.fps.to_string(),
             "-c:v",

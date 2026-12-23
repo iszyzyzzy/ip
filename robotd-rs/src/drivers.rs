@@ -405,6 +405,49 @@ impl std::fmt::Display for DeviceOffline {
 }
 impl std::error::Error for DeviceOffline {}
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ChassisOwner {
+    Host,
+    Remote,
+    AwaitAcquire,
+}
+
+impl ChassisOwner {
+    fn observe(&mut self, id: u32, data: &[u8]) {
+        // SWB 中/下由底盘直接接管，不能等待下一帧系统状态才让出控制。
+        if data.len() == 8 && ((id == 0x241 && matches!((data[0] >> 2) & 3, 1 | 3))
+            || (id == 0x211 && data[1] == 3))
+        {
+            *self = Self::Remote;
+        }
+    }
+
+    fn can_return(chassis: &Value, fresh: bool) -> bool {
+        let sys = &chassis["system"];
+        fresh && chassis["remote"]["swb"] == 2 && sys["control_mode"] == 1
+            && sys["state"] == 0 && sys["fault_bits"] == 0
+    }
+}
+
+#[test]
+fn remote_takeover_needs_fresh_switch_and_system_to_return() {
+    for (id, data) in [(0x241, [4,0,0,0,0,0,0,0]), (0x241, [12,0,0,0,0,0,0,0]),
+                       (0x211, [0,3,0,0,0,0,0,0])] {
+        let mut owner = ChassisOwner::Host;
+        owner.observe(id, &data);
+        owner.observe(0x241, &[8,0,0,0,0,0,0,0]);
+        assert_eq!(owner, ChassisOwner::Remote);
+    }
+    let mut c = json!({"remote":{"swb":2},"system":{"control_mode":1,"state":0,"fault_bits":0}});
+    assert!(ChassisOwner::can_return(&c, true));
+    assert!(!ChassisOwner::can_return(&c, false));
+    c["remote"]["swb"] = json!(3);
+    assert!(!ChassisOwner::can_return(&c, true));
+    c["remote"]["swb"] = json!(2);
+    c["system"]["fault_bits"] = json!(4);
+    assert!(!ChassisOwner::can_return(&c, true));
+}
+
 pub struct Hardware {
     cfg: Config,
     board: Option<Bridge>,
@@ -415,6 +458,7 @@ pub struct Hardware {
     state: Value,
     times: HashMap<String, Instant>,
     requested_mode: Option<i32>,
+    chassis_owner: ChassisOwner,
     next_neck: Instant,
     next_arm: [Instant; 2],
     retry_arm: [Instant; 2],
@@ -440,6 +484,7 @@ impl Hardware {
             state: json!({"chassis":{},"neck":{},"left_arm":{},"right_arm":{},"eyes":{}}),
             times: HashMap::new(),
             requested_mode: None,
+            chassis_owner: ChassisOwner::Host,
             next_neck: Instant::now(),
             next_arm: [Instant::now(); 2],
             retry_arm: [Instant::now(); 2],
@@ -579,7 +624,7 @@ impl Hardware {
             self.disconnect_board(e);
             return self.unavailable(key);
         }
-        if self.channel_ready[i]
+        if self.channel_ready[i] && (i != 0 || self.chassis_owner != ChassisOwner::Remote)
             && let Some(b) = &mut self.board
         {
             let stopped = if i == 0 {
@@ -609,8 +654,10 @@ impl Hardware {
                 .as_mut()
                 .unwrap()
                 .configure(self.cfg.chassis.channel, 500000)?;
-            self.can(0x111, &[0; 8])?;
-            self.can(0x421, &[1])?;
+            if self.chassis_owner == ChassisOwner::Host {
+                self.can(0x111, &[0; 8])?;
+                self.can(0x421, &[1])?;
+            }
         } else {
             ensure!(self.neck_supported, "颈部需要 H7 v1.1.0 或更新固件");
             let channel = self.cfg.neck.channel;
@@ -737,7 +784,19 @@ impl Hardware {
             }
         }
     }
+    fn can_return(&self) -> bool {
+        let timeout = Duration::from_millis(self.cfg.chassis.feedback_timeout_ms);
+        let fresh = ["remote", "system"].iter().all(|k| {
+            self.times.get(*k).is_some_and(|t| t.elapsed() < timeout)
+        });
+        ChassisOwner::can_return(&self.state["chassis"], fresh)
+    }
     fn drive_chassis(&mut self, t: &pb::ChassisTarget) -> Result<()> {
+        if self.chassis_owner == ChassisOwner::Remote
+            || (self.chassis_owner == ChassisOwner::AwaitAcquire && t.mode != pb::ChassisMode::Park as i32)
+        {
+            return Ok(());
+        }
         if self.requested_mode != Some(t.mode) {
             self.can(0x111, &[0; 8])?;
             self.can(0x141, &[t.mode as u8])?;
@@ -751,7 +810,7 @@ impl Hardware {
                 t.elapsed() < Duration::from_millis(self.cfg.chassis.feedback_timeout_ms)
             })
         });
-        let ready = fresh
+        let ready = self.chassis_owner == ChassisOwner::Host && fresh
             && sys["state"] == 0
             && sys["fault_bits"] == 0
             && sys["control_mode"] == 1
@@ -809,7 +868,10 @@ impl Hardware {
 }
 impl Devices for Hardware {
     fn begin(&mut self) -> Result<()> {
-        if self.channel_ready[0]
+        if self.chassis_owner == ChassisOwner::AwaitAcquire && self.can_return() {
+            self.chassis_owner = ChassisOwner::Host;
+        }
+        if self.channel_ready[0] && self.chassis_owner == ChassisOwner::Host
             && let Err(e) = self.can(0x421, &[1])
         {
             self.channel_failed(0, e);
@@ -942,6 +1004,9 @@ impl Devices for Hardware {
         Ok(())
     }
     fn stop_chassis(&mut self) -> Result<()> {
+        if self.chassis_owner == ChassisOwner::Remote {
+            return Ok(());
+        }
         if !self.channel_ready[0] {
             return Err(self.unavailable("chassis"));
         }
@@ -994,6 +1059,7 @@ impl Devices for Hardware {
                 }
                 let id = u32::from_le_bytes(p.payload[..4].try_into().unwrap());
                 if let Some((key, value)) = decode_chassis(id, &p.payload[9..]) {
+                    self.chassis_owner.observe(id, &p.payload[9..]);
                     self.state["chassis"][&key] = value;
                     self.times.insert(key, now);
                 }
@@ -1006,6 +1072,23 @@ impl Devices for Hardware {
             );
             self.state["chassis"]["host_rx_dropped"] = json!(b.dropped);
         }
+        if self.chassis_owner == ChassisOwner::Remote {
+            self.state["chassis"]["ready"] = json!(false);
+            self.requested_mode = None;
+            // 交还 CAN 后先驻车；旧租约里的运动目标不能跟着恢复。
+            if self.channel_ready[0] && self.can_return() {
+                self.chassis_owner = ChassisOwner::AwaitAcquire;
+                let _ = self.chassis(&pb::ChassisTarget {
+                    mode: pb::ChassisMode::Park as i32,
+                    ..Default::default()
+                });
+            }
+        }
+        self.state["chassis"]["owner"] = json!(match self.chassis_owner {
+            ChassisOwner::Host => "host",
+            ChassisOwner::Remote => "remote",
+            ChassisOwner::AwaitAcquire => "await_acquire",
+        });
         if self.channel_ready[1] && now >= self.next_neck {
             if let Err(e) = self.neck_status() {
                 self.channel_failed(1, e);

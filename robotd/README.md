@@ -108,7 +108,11 @@ robotctl zero-neck --mask 3
 | 0x311 / 0x312 | 前后轮里程 |
 | 0x241 / 0x361 / 0x362 | 原厂遥控器、BMS、电池报警 |
 
-`ChassisTarget` 明确区分 `ACKERMANN`、`CRAB`、`SPIN`、`PARK`，不把阿克曼转角当作 Twist 角速度。模式切换中、系统故障、反馈过期或原厂遥控器接管时只发送零速度，状态 `devices.chassis.ready=false`。原厂遥控器仍具有最高优先级。
+`ChassisTarget` 明确区分 `ACKERMANN`、`CRAB`、`SPIN`、`PARK`，不把阿克曼转角当作 Twist 角速度。模式切换中、系统故障或反馈过期时只发送零速度。
+
+**原厂遥控接管**：先让底盘停稳、摇杆回中。SWB 拨至中或下档，底盘自行切入遥控。robotd 收到 `0x241` 的 SWB 中/下档或 `0x211` 的遥控模式后，`devices.chassis.owner` 变为 `remote`，停止发送底盘速度、驻车和控制权请求。确认 `system.control_mode=3` 后由原遥控器操作；SWC 下档仍为 X 驻车，需用遥控器自行解除。主机不强制切换行驶模式，遥控期间用实体急停。
+
+**交回主机**：停车后 SWB 拨回上档，等待新鲜的上档反馈和无故障 CAN 模式（`control_mode=1`）。主机请求驻车，进入 `await_acquire`；释放并重新申请客户端控制权后才恢复 `host`。遥控失联不自动恢复旧运动目标。
 
 官方速度限值 ±1.5 m/s，转角超过 20° 时 ±0.525 m/s；自旋 ±3.259 rad/s，阿克曼转角 ±0.698 rad，斜移 ±1.571 rad。软件同时执行数据库设置的更小限值，默认速度 0.3 m/s、自旋 0.5 rad/s。原文阿克曼反馈转角的正负说明与指令说明不同，因此返回 `steering_raw_rad`，保留原始反馈符号。
 
