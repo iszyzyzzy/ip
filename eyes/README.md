@@ -59,7 +59,7 @@ cd dist/eyes-linux
 
 ### 当前树莓派 5 双 DSI 部署
 
-两块屏幕需要先加载已验证的 JD9365 面板驱动和双屏设备树。CAM/DISP0、CAM/DISP1
+两块屏幕需要先加载已验证的 JD9365 面板驱动和双屏设备树。左眼 CAM/DISP0（DSI-1）、右眼 CAM/DISP1（DSI-2）
 分别使用稳定路径 `platform-1f00118000.dsi-card`、`platform-1f00130000.dsi-card`，
 避免依赖可能变化的 `card2/card3` 编号。屏幕模式为各自 720×720。
 
