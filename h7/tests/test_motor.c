@@ -53,10 +53,10 @@ static void check_wire_format(void)
     motor_pack_gm(1,3,data); assert(data[0]==0x40 && data[1]==0);
     for (unsigned i=2;i<8;++i) assert(data[i]==0);
     motor_pack_gm(7,-5,data); assert(data[4]==0xc0 && data[5]==0 && data[0]==0);
-    motor_pack_dm(-10,data);
+    motor_pack_dm(-28,data);
     assert(data[0]==0x7f && data[1]==0xff && data[2]==0x7f && data[3]==0xf0);
     assert(data[4]==0 && data[5]==0 && data[6]==0 && data[7]==0);
-    motor_pack_dm(10,data); assert(data[6]==0x0f && data[7]==0xff);
+    motor_pack_dm(28,data); assert(data[6]==0x0f && data[7]==0xff);
     assert(motor_reserved_id(MOTOR_CAN_CHANNEL,0x1fe));
     assert(motor_reserved_id(MOTOR_CAN_CHANNEL,MOTOR_DM_ID));
     assert(!motor_reserved_id(MOTOR_CAN_CHANNEL%3+1,0x1fe));
@@ -76,7 +76,7 @@ static void check_feedback_reference(void)
     assert(motor_get(0)->reference_valid && motor_get(0)->position==0);
     dm_feedback(1,103);
     assert(motor_get(1)->driver_state==1 && motor_get(1)->temperature==32);
-    assert(fabsf(motor_get(1)->velocity)<0.008 && fabsf(motor_get(1)->effort)<0.003);
+    assert(fabsf(motor_get(1)->velocity)<0.0025 && fabsf(motor_get(1)->effort)<0.007);
     uint8_t bad[8]={0};
     motor_receive(MOTOR_CAN_CHANNEL%3+1,0x204+MOTOR_GM_ID,0,bad,8,104);
     motor_receive(MOTOR_CAN_CHANNEL,0x204+MOTOR_GM_ID,FLAG_FD,bad,8,104);
@@ -122,7 +122,7 @@ static void check_pitch_mit(void)
     motor_receive(2,0x12,0,feedback,8,1);
     assert(motor_get(MOTOR_DM)->have_feedback);
     uint8_t tune[25]={2};
-    const float values[]={20.0f/3.5f,3.5f,0,30,10,12.5f};
+    const float values[]={20.0f/3.5f,3.5f,0,10,28,12.5f};
     for (unsigned i=0;i<6;i++) put_float(tune+1+4*i,values[i]);
     assert(command(CMD_MOTOR_TUNE,tune,sizeof(tune),1)==STATUS_OK);
     assert(position(2,0,0.1f,1)==STATUS_OK);

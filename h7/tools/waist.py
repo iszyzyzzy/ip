@@ -42,8 +42,8 @@ def main():
     group.add_argument("--restore", type=Path)
     args = parser.parse_args()
     with Bridge(args.port) as board:
-        if board.info()["firmware"] != "1.3.5":
-            raise RuntimeError("需要头腰共线固件 v1.3.5")
+        if board.info()["firmware"] != "1.3.6":
+            raise RuntimeError("需要头腰共线固件 v1.3.6")
         board.configure(2)
         pmax = ranges(board, 1)
         print("腰部 DM4340", pmax, flush=True)

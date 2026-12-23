@@ -26,8 +26,8 @@ def main():
 
     with Bridge(str(args.port), timeout=0.8) as bridge:
         info = bridge.info()
-        if tuple(map(int, info["firmware"].split("."))) < (1, 3, 5):
-            raise RuntimeError("当前头腰接线恢复机械中点需要 H7 v1.3.5 或更高版本")
+        if tuple(map(int, info["firmware"].split("."))) < (1, 3, 6):
+            raise RuntimeError("当前头腰接线恢复机械中点需要 H7 v1.3.6 或更高版本")
         # DM4340P 需要收到停机帧才会在卸力时给出位置反馈。
         bridge.motor_stop(channel=args.channel)
         while True:

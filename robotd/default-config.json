@@ -43,7 +43,7 @@
         "position_kp": 5.714285714285714,
         "velocity_kp": 3.5,
         "velocity_ki": 0,
-        "max_velocity": 30.0,
+        "max_velocity": 10.0,
         "max_output": 10.0,
         "max_position": 12.5
       }

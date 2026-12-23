@@ -133,7 +133,7 @@ void motor_init(motor_send_fn send,motor_bus_ready_fn ready,motor_cancel_fn canc
     last_poll_ms=missed_ticks=0;
     send_frame=send; bus_ready=ready; cancel_frame=cancel;
     motors[MOTOR_GM].tuning=(motor_tuning_t){12,60.0f*3/16384,30.0f/16384,20,3,12.5f};
-    motors[MOTOR_DM].tuning=(motor_tuning_t){20.0f/3.5f,3.5f,0,30,10,12.5f};
+    motors[MOTOR_DM].tuning=(motor_tuning_t){20.0f/3.5f,3.5f,0,10,10,12.5f};
 }
 const motor_state_t *motor_get(unsigned motor) { return motor<MOTOR_COUNT ? &motors[motor] : NULL; }
 

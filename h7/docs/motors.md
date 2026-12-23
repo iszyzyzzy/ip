@@ -22,7 +22,7 @@ GM6020 和 DM4340P 接在同一条 CAN2 总线上，1 Mbps 经典 CAN、正常�
 
 GM6020 在 RoboMaster Assistant 中启用**内置电流环**，拨码设 ID4。[大疆官方 v1.4 手册](https://rm-static.djicdn.com/tem/17348/RoboMaster%20GM6020%E7%9B%B4%E6%B5%81%E6%97%A0%E5%88%B7%E7%94%B5%E6%9C%BA%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E20231013.pdf)要求电机固件至少 1.0.11.2、调参软件至少 2.7；电流环指令使用 0x1FE / 0x2FE，±16384 对应 ±3 A。实车 ID4 占指令最后两个字节，其余槽位发送零电流。
 
-DM4340P 在达妙调试软件中设 MIT 模式、motor ID=0x02、master ID=0x12、CAN 1 Mbps。位置、速度和力矩映射采用[达妙官方 STM32 示例](https://github.com/dmBots/motor-control-routine/tree/ae6c1031056908d3d8059f003bd015a9d6b21894/stm32%E4%BE%8B%E7%A8%8B)的编码方式。当前固件沿用原 DM4310 的量程，尚待核对实装驱动器：位置 ±12.5 rad、速度 ±30 rad/s、力矩 ±10 Nm。电机固件的 PMAX/VMAX/TMAX 必须与这些值一致。当前俯仰控制配置为位置增益 20/3.5、速度增益 3.5、速度积分 0、速度上限 30 rad/s、输出上限 10 N·m。H723 把相对于机械中点的目标换算成驱动器绝对角，发送 MIT Kp=20、Kd=3.5、目标速度和前馈力矩均为零。状态中的指令出力是根据最近反馈计算的估计值，实际出力读电机反馈。配置积分、较低的力矩上限或驱动器无法编码的目标时，H723 在本地闭环并发送限幅力矩。
+DM4340P 在达妙调试软件中设 MIT 模式、motor ID=0x02、master ID=0x12、CAN 1 Mbps。位置、速度和力矩映射采用[达妙官方 STM32 示例](https://github.com/dmBots/motor-control-routine/tree/ae6c1031056908d3d8059f003bd015a9d6b21894/stm32%E4%BE%8B%E7%A8%8B)的编码方式。实车 DM-J4340P-2EC 寄存器 21～23 读回：位置 ±12.5 rad、速度 ±10 rad/s、力矩 ±28 Nm。默认输出限制仍为 10 Nm，因此由 H7 闭环限力，发送 MIT 力矩指令。状态中的指令出力是根据最近反馈计算的估计值，实际出力读电机反馈。配置积分、较低的力矩上限或驱动器无法编码的目标时，H723 在本地闭环并发送限幅力矩。
 
 使用其他 CAN 通道/ID 时修改 `motor_config.h` 并重新编译，两电机仍共用其中的一个通道。CAN1、CAN3 可以独立继续使用桥接功能。电机所在通道保持经典 CAN 1 Mbps，其他模式下位置命令会被拒绝。
 
@@ -44,7 +44,7 @@ python3 tools/waist.py --port /dev/ttyACM0 --restore waist.json
 
 ## 头部机械限位校准
 
-头腰共用 CAN2 时先用 info 确认 H7 为 v1.3.5，旧固件会将俯仰指令发给腰部。H7 在板上完成堵转检测。先停止占用 H7 串口的 robotd，再逐轴调用：
+头腰共用 CAN2 时先用 info 确认 H7 为 v1.3.6，旧固件会将俯仰指令发给腰部。H7 在板上完成堵转检测。先停止占用 H7 串口的 robotd，再逐轴调用：
 
 ```sh
 python3 tools/dm_can.py --port /dev/ttyACM0 motor-home --axis yaw
@@ -57,7 +57,7 @@ python3 tools/dm_can.py --port /dev/ttyACM0 motor-home --axis pitch
 
 车端将两轴的 `encoder_range` 保存在 `/etc/robotd/head-encoders.json`。在 robotd 的 systemd 服务中设置 `Environment=ROBOTD_HEAD_ENCODERS=/etc/robotd/head-encoders.json`，由 robotd 独占 H7 串口。每次 USB 重连后，robotd 在停止状态重新配置 CAN，按已存端点恢复两轴机械中点，收到 H7 确认后才接受云台目标。即使某轴暂时没有反馈，底盘也可单独恢复。该步骤允许从机械端点启动，软件限位用来校验后续目标。
 
-H7 v1.3.5 可用主机侧工具低速测量：
+H7 v1.3.6 可用主机侧工具低速测量：
 
 ```sh
 python3 tools/calibrate_head.py --port /dev/ttyACM0 --axis yaw
@@ -117,7 +117,7 @@ with Bridge('COM7') as board:
 | position_kp | 12 | 20/3.5 |
 | velocity_kp | 60 × 3/16384 | 3.5 |
 | velocity_ki | 30/16384 | 0 |
-| max_velocity | 20 rad/s | 30 rad/s |
+| max_velocity | 20 rad/s | 10 rad/s |
 | max_output | 3 A | 10 Nm |
 | max_position | ±12.5 rad | ±12.5 rad |
 

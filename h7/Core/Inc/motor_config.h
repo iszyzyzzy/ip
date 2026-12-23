@@ -13,6 +13,6 @@
 #define MOTOR_CONTROL_PERIOD_MS 1U
 #define MOTOR_TEMPERATURE_LIMIT 80U
 #define MOTOR_DM_P_MAX 12.5f
-#define MOTOR_DM_V_MAX 30.0f
-#define MOTOR_DM_T_MAX 10.0f
+#define MOTOR_DM_V_MAX 10.0f
+#define MOTOR_DM_T_MAX 28.0f
 #endif
