@@ -38,6 +38,11 @@ python3 tools/waist.py --port /dev/ttyACM0 --capture waist.json
 python3 tools/waist.py --port /dev/ttyACM0 --restore waist.json
 ```
 
+实车把记录保存在 `/etc/robotd/waist.json`。启动 robotd 前由
+`robotd/deploy/waist-reference.conf` 调用 `/opt/robot/bin/waist-reference/` 下的
+`waist.py` 和 `dm_can.py`。换板时同步修改服务中的串口路径。若 H7 单独重启，
+待串口恢复、上身有支撑后重启 robotd，检查日志确认腰部零位恢复。
+
 以记录的静止姿态为 0°。H7 对 CAN2 的 0x01 位置 MIT 目标执行 ±90° 检查，
 不接受非零速度、前馈力矩或纯力矩控制。未恢复中心或反馈超时则拒绝使能和目标，
 仍允许失能。软限位只拦截指令，不提供机械制动。输出轴单圈绝对位置不能记录线束整圈扭转。
