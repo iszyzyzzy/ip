@@ -1,5 +1,6 @@
 import { computed, readonly, ref, shallowRef, watch } from 'vue'
 import { DemoSession } from './demo'
+import { previewAction, previewDrive, previewTargets, stopPreview } from './command-pose'
 import { clientConfig, loadClientConfig } from './settings'
 import {
   connectSignal,
@@ -26,7 +27,9 @@ export const demoEnabled = import.meta.env.MODE === 'demo'
 const LEASE_TTL_MS = 5000
 const RENEW_INTERVAL_MS = 1200
 const RPC_TIMEOUT_MS = 5000
-const VIDEO_FREEZE_MS = 2200
+const VIDEO_FREEZE_MS = 1200
+const VIDEO_RECOVER_MS = 2400
+let lastVideoRecovery = 0
 
 const phase = ref<ConnectionPhase>('idle')
 const signalOnline = ref(false)
@@ -238,6 +241,7 @@ function clearLeaseState() {
 }
 
 function teardownRtc(reason = '已断开连接') {
+  stopPreview(true)
   clearTimeout(pathTimer)
   ++talkGeneration
   talkHolds.clear()
@@ -275,6 +279,7 @@ function teardownRtc(reason = '已断开连接') {
   sounds.value = []
   backendError.value = null
   lastStateSeq = 0
+  lastVideoFrameAt.value = 0
   videoFrozen.value = false
   rtcStats.value = {
     rttMs: null,
@@ -328,11 +333,34 @@ function startStatsPolling(gen: number) {
   prevStatsTime = 0
   prevFramesDecoded = 0
   let lastBuffer: { delay: number, frames: number } | undefined
+  let liveSince = 0
+  let reading = false
 
   statsTimer = window.setInterval(async () => {
-    if (gen !== sessionGen || !pc) return
+    if (gen !== sessionGen || !pc || !keepSession) return
+    // 拔线后数据通道可能先恢复，不能用遥测心跳代替视频解码进度。
+    const now = Date.now()
+    const video = snapshot.value?.video
+    if (capabilities.value.video && (video === 'live' || video === 'starting')) {
+      liveSince ||= now
+      const stalled = now - Math.max(liveSince, lastVideoFrameAt.value)
+      videoFrozen.value = stalled >= VIDEO_FREEZE_MS
+      const deadline = video === 'starting' ? 9000 : prevFramesDecoded ? VIDEO_RECOVER_MS : 5000
+      if (stalled >= deadline &&
+          now - lastVideoRecovery > 12000 && !busy.value) {
+        lastVideoRecovery = now
+        lostPath('图传超时，重新建立音视频会话')
+        return
+      }
+    } else {
+      liveSince = 0
+      videoFrozen.value = false
+    }
+    if (reading) return
+    reading = true
     try {
       const report = await pc.getStats()
+      if (gen !== sessionGen || !keepSession) return
       let rttMs: number | null = null
       let candidateType = '—'
       let videoFps: number | null = null
@@ -363,7 +391,7 @@ function startStatsPolling(gen: number) {
           }
           if (typeof stat.frameWidth === 'number') videoWidth = stat.frameWidth
           if (typeof stat.frameHeight === 'number') videoHeight = stat.frameHeight
-          if (typeof stat.framesDecoded === 'number' && stat.framesDecoded > prevFramesDecoded) {
+          if (typeof stat.framesDecoded === 'number' && stat.framesDecoded !== prevFramesDecoded) {
             prevFramesDecoded = stat.framesDecoded
             lastVideoFrameAt.value = Date.now()
           }
@@ -393,15 +421,12 @@ function startStatsPolling(gen: number) {
         }
       }
       rtcStats.value = { rttMs, candidateType, iceAddress, videoFps, videoWidth, videoHeight, bitrateKbps, videoBufferMs }
-      const snap = snapshot.value
-      videoFrozen.value =
-        snap?.video === 'live' &&
-        lastVideoFrameAt.value > 0 &&
-        Date.now() - lastVideoFrameAt.value > VIDEO_FREEZE_MS
     } catch {
       // 忽略统计读取瞬时异常。
+    } finally {
+      reading = false
     }
-  }, 1000)
+  }, 250)
 }
 
 async function rpc<T = any>(
@@ -496,7 +521,13 @@ async function refreshRobots() {
 
 async function connect(retry = false) {
   if (demo || busy.value) return
-  if (!retry) { clearTimeout(retryTimer); retryTimer = 0; reconnecting.value = false; resumeControl = true }
+  if (!retry) {
+    clearTimeout(retryTimer)
+    retryTimer = 0
+    lastVideoRecovery = 0
+    reconnecting.value = false
+    resumeControl = true
+  }
   busy.value = true
   errorMessage.value = ''
   try {
@@ -577,10 +608,17 @@ async function connect(retry = false) {
       if (typeof snap.seq !== 'number' || snap.seq <= lastStateSeq) return
       lastStateSeq = snap.seq
       const oldConfigRev = state.value?.config_revision
+      const previousAction = state.value?.action
       snapshot.value = snap
       state.value = snap.state ?? null
       backendError.value = snap.error ?? null
       lastStateAt.value = Date.now()
+      if (snap.state?.latched || snap.state?.fault || (previousAction && !snap.state?.action)) {
+        stopPreview()
+      } else if (snap.state?.action && previousAction !== snap.state.action) {
+        const name = snap.state.action
+        if (requestedAction?.name !== name) previewAction(name, actions.value, performance.now())
+      }
 
       if (epoch.value && Date.now() > epochGraceUntil && snap.epoch !== epoch.value) {
         clearLeaseState()
@@ -598,7 +636,6 @@ async function connect(retry = false) {
       if (event.track.kind === 'video') {
         if ('jitterBufferTarget' in event.receiver) event.receiver.jitterBufferTarget = 0
         remoteVideoStream.value = stream
-        lastVideoFrameAt.value = Date.now()
       } else if (event.track.kind === 'audio') {
         remoteAudioStream.value = stream
       }
@@ -633,7 +670,7 @@ async function connect(retry = false) {
         startStatsPolling(gen)
       } else if (peer.connectionState === 'disconnected') {
         clearTimeout(pathTimer)
-        pathTimer = window.setTimeout(() => { if (gen === sessionGen) lostPath('链路已中断') }, 4000)
+        pathTimer = window.setTimeout(() => { if (gen === sessionGen && keepSession) lostPath('链路已中断') }, 1800)
       } else if (peer.connectionState === 'failed' || peer.connectionState === 'closed') {
         lostPath('WebRTC 连接已断开')
       }
@@ -758,6 +795,7 @@ async function release() {
 }
 
 async function emergencyStop() {
+  stopPreview()
   clearLeaseState()
   try {
     await rpc('stop', { latch: true }, stopChannel)
@@ -782,21 +820,37 @@ function sendDrive(chassis: {
       seq: driveSeq,
       chassis,
     }))
+    previewDrive(chassis.mode, chassis.steering_rad)
   } catch {
     // 不可靠通道允许偶发发送失败，下一帧 20Hz 继续覆盖。
   }
 }
 
 async function setTargets(targets: Record<string, unknown>) {
-  return rpc('targets', { targets })
+  const result = await rpc('targets', { targets })
+  if (!demo) previewTargets(targets, config.value)
+  return result
 }
 
+let requestedAction: { name: string } | undefined
 async function runAction(name: string) {
-  return rpc('run_action', { name })
+  if (demo) return rpc('run_action', { name })
+  const request = { name }
+  requestedAction = request
+  const start = performance.now()
+  try {
+    const result = await rpc('run_action', { name })
+    previewAction(name, actions.value, start + (performance.now() - start) / 2)
+    return result
+  } finally {
+    if (requestedAction === request) requestedAction = undefined
+  }
 }
 
 async function cancelAction() {
-  return rpc('cancel_action')
+  const result = await rpc('cancel_action')
+  stopPreview()
+  return result
 }
 
 const talkHolds = new Set<'key' | 'pointer'>()
@@ -852,6 +906,10 @@ function sendArmFrame(frame: { left_arm?: ArmAngles, right_arm?: ArmAngles }) {
   if (!epoch.value || !stream || !armChannel || armChannel.readyState !== 'open' ||
       armChannel.bufferedAmount || state.value?.teaching_mask || state.value?.action) return false
   armChannel.send(JSON.stringify({ ...frame, epoch: epoch.value, seq: ++armSeq, tick: stream.tick }))
+  previewTargets({
+    left_arm: frame.left_arm && { joint_rad: frame.left_arm, duration_ms: 0 },
+    right_arm: frame.right_arm && { joint_rad: frame.right_arm, duration_ms: 0 },
+  })
   return true
 }
 

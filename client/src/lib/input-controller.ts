@@ -115,6 +115,14 @@ function tickDrive() {
     chassisOutput.value = { speed: 0, steer: 0, yaw: 0 }
     return
   }
+  // 下行图传停住时，上行可能仍能续发旧速度。恢复画面后须主动重新选驾驶模式。
+  if (!wan.demo.value && mode.value !== 'PARK' &&
+      (Date.now() - wan.lastStateAt.value > 600 ||
+       (wan.capabilities.value.video && Date.now() - wan.lastVideoFrameAt.value > 600))) {
+    mode.value = 'PARK'
+    lastZeroSent = false
+    wan.errorMessage.value = '画面或遥测中断，已请求驻车。确认恢复后请重新选择驾驶模式。'
+  }
   const out = computeChassisTarget()
   const isZero = out.speed === 0 && out.steer === 0 && out.yaw === 0
   if (isZero && lastZeroSent) return

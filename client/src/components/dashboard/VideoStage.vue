@@ -124,7 +124,7 @@ const talkText = computed(() => {
 
         <!-- 画面冻结警告 -->
         <div v-if="wan.videoFrozen.value" class="freeze-banner">
-          图传画面已冻结（超过 2 秒未收到新帧）
+          图传已停顿，正在等待新帧或自动重连
         </div>
 
         <!-- 右下角喊话状态提示 -->

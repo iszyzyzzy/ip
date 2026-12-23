@@ -14,6 +14,7 @@ import type { Pose } from '@/lib/pose'
 
 const props = defineProps<{
   pose: Pose
+  direct?: boolean
   eyes?: EyeState
   focus?: ArmSide | 'head' | 'waist'
   showFrameSwitch?: boolean
@@ -126,7 +127,7 @@ function draw() {
     camera.updateProjectionMatrix()
 
     // 只平滑反馈；手动试摆、拖拽和首次显示必须精确落在目标角。
-    const blend = props.focus && !props.disabled ? 1 : 1 - Math.exp(-Math.min(32, now - lastDraw) / 36)
+    const blend = props.direct || (props.focus && !props.disabled) ? 1 : 1 - Math.exp(-Math.min(32, now - lastDraw) / 36)
     lastDraw = now
     let moving = false
     for (const [name, axis] of axes) {

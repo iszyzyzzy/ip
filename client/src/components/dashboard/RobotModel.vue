@@ -1,18 +1,17 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent } from 'vue'
 import { usePoseFeedback } from '@/lib/pose'
+import { commandPose } from '@/lib/command-pose'
 import { useWanClient } from '@/lib/wan-client'
 
 const wan = useWanClient()
 const PoseView = defineAsyncComponent(() => import('@/components/PoseView.vue'))
-const { pose, devices, pending } = usePoseFeedback()
+const { pose: simulated, devices, pending } = usePoseFeedback()
+const pose = computed(() => wan.demo.value ? simulated.value : commandPose.value)
 const status = computed(() => {
   if (pending.value) return pending.value
   if (wan.demo.value) return wan.state.value?.action || '本地模拟'
-  const count = Object.keys(pose.value).length
-  if (!count) return '等待姿态反馈…'
-  const total = devices.value?.waist ? 15 : 14
-  return count === total ? '实时反馈' : `部分反馈 ${count}/${total}`
+  return wan.state.value?.action ? '推算 · ' + wan.state.value.action : '指令推算'
 })
 </script>
 
@@ -20,10 +19,10 @@ const status = computed(() => {
   <div class="model-box">
     <div class="dv-section-title">
       <span>整机姿态</span>
-      <span class="status" title="反馈中断的关节保留最后姿态，首次反馈前显示装配零位">{{ status }}</span>
+      <span class="status" title="按指令和动作曲线预览，未下发的关节显示装配零位。实测角度见标定页。">{{ status }}</span>
     </div>
-    <dv-loading v-if="pending || !Object.keys(pose).length" class="loading">加载中…</dv-loading>
-    <PoseView v-else show-frame-switch :pose="pose" :eyes="devices?.eyes" />
+    <dv-loading v-if="pending" class="loading">加载中…</dv-loading>
+    <PoseView v-else show-frame-switch direct :pose="pose" :eyes="devices?.eyes" />
   </div>
 </template>
 
