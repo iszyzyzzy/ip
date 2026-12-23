@@ -28,7 +28,7 @@ def main():
         info = bridge.info()
         if tuple(map(int, info["firmware"].split("."))) < (1, 3, 2):
             raise RuntimeError("恢复机械中点需要 H7 v1.3.2 或更高版本")
-        # DM4310 需要收到停机帧才会在卸力时给出位置反馈。
+        # DM4340P 需要收到停机帧才会在卸力时给出位置反馈。
         bridge.motor_stop(channel=args.channel)
         while True:
             state = bridge.motor_status(args.channel)

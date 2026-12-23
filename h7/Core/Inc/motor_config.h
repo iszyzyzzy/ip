@@ -1,10 +1,13 @@
 #ifndef MOTOR_CONFIG_H
 #define MOTOR_CONFIG_H
-/* 实车云台接 CAN2，GM6020 拨码为 4。仲裁速率为 1 Mbps。 */
+/* 头部与腰部共用 CAN2，以下闭环参数仅用于头部，GM6020 拨码为 4。仲裁速率为 1 Mbps。 */
 #define MOTOR_CAN_CHANNEL 2U
 #define MOTOR_GM_ID 4U
-#define MOTOR_DM_ID 0x01U
-#define MOTOR_DM_FEEDBACK_ID 0x11U
+#define MOTOR_DM_ID 0x02U
+#define MOTOR_DM_FEEDBACK_ID 0x12U
+/* 腰部走 CAN2 透传，不参与头部闭环。 */
+#define WAIST_DM_ID 0x01U
+#define WAIST_DM_FEEDBACK_ID 0x11U
 #define MOTOR_FEEDBACK_TIMEOUT_MS 100U
 #define MOTOR_ARM_TIMEOUT_MS 300U
 #define MOTOR_CONTROL_PERIOD_MS 1U

@@ -4,7 +4,10 @@
 
 _Static_assert(MOTOR_CAN_CHANNEL>=1 && MOTOR_CAN_CHANNEL<=3,"电机 CAN 通道必须为 1～3");
 _Static_assert(MOTOR_GM_ID>=1 && MOTOR_GM_ID<=7,"GM6020 ID 必须为 1～7");
-_Static_assert(MOTOR_DM_ID>=1 && MOTOR_DM_ID<=15,"DM4310 ID 必须为 1～15，以便验证反馈低四位 ID");
+_Static_assert(MOTOR_DM_ID>=1 && MOTOR_DM_ID<=15,"DM4340P ID 必须为 1～15，以便验证反馈低四位 ID");
+_Static_assert(MOTOR_DM_ID!=WAIST_DM_ID && MOTOR_DM_FEEDBACK_ID!=WAIST_DM_FEEDBACK_ID &&
+               MOTOR_DM_ID!=WAIST_DM_FEEDBACK_ID && MOTOR_DM_FEEDBACK_ID!=WAIST_DM_ID,
+               "俯仰与腰部共用 CAN2，指令和反馈 ID 不得冲突");
 _Static_assert(MOTOR_DM_FEEDBACK_ID<=0x7ff && MOTOR_DM_FEEDBACK_ID!=MOTOR_DM_ID &&
                MOTOR_DM_FEEDBACK_ID!=0x204+MOTOR_GM_ID,"电机反馈 ID 不能冲突");
 #define PI_F 3.14159265358979323846f

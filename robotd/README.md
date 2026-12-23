@@ -9,7 +9,7 @@ robotd 是上层动作程序、调试工具和遥控程序访问底层设备的�
            │ robot.v1.RobotControl (gRPC)
            ▼
      robotd ── SQLite：配置、校准参数、动作定义
-       ├── USB CDC → H7 → CAN2：GM6020 yaw、DM4310 pitch
+       ├── USB CDC → H7 → CAN2：GM6020 yaw、DM4340P pitch
        │                 CAN1：RANGER AIR
        ├── UART2 + RTS → 左臂 4 个总线舵机
        ├── UART3 + RTS → 右臂 4 个总线舵机
@@ -83,7 +83,7 @@ H7 每次连接按数据库参数设置两套位置环；眼屏每次连接应�
 
 ### H7 与颈部
 
-Rust 实现直接使用 H7 的 [CDC 协议](../h7/docs/protocol.md) 与 [电机接口](../h7/docs/motors.md)。实车固件 v1.2.0 使用 CAN2、1 Mbps，GM6020 ID 4，DM4310 ID 0x01、反馈 ID 0x11。数据库中的 `neck.channel` 要与 H7 固件设置一致。H7 保持 1 ms 实时位置闭环，robotd 发位置目标、停止、调参和读状态。
+Rust 实现直接使用 H7 的 [CDC 协议](../h7/docs/protocol.md) 与 [电机接口](../h7/docs/motors.md)。当前固件 使用 CAN2、1 Mbps，GM6020 ID 4，DM4340P ID 0x02、反馈 ID 0x12。腰部 DM4340 走同一 CAN2 透传，MIT 模式，ID 0x01、反馈 ID 0x11。数据库中的 `neck.channel` 要与 H7 固件设置一致。H7 保持 1 ms 实时位置闭环，robotd 发位置目标、停止、调参和读状态。
 
 数据库 `neck.yaw/pitch` 包含 `min_rad`、`max_rad`、`direction`、`offset_rad` 及完整 `tuning`。换算为 `H7目标 = direction × 关节角 + offset_rad`。状态额外返回 `joint_position_rad`。实车日常目标范围为偏航 ±80°、俯仰 ±20°，以机械中点为零。启动时允许当前姿态超出日常目标范围。
 
@@ -101,7 +101,7 @@ robotctl zero-neck --mask 3
 | --- | --- |
 | 0x421 | 连接/取得控制权时请求 CAN 控制模式 |
 | 0x141 / 0x291 | 切换运动模式并等待新反馈确认完成 |
-| 0x111 | 以目标 20 ms 周期发送速度/转角，保留字节置零 |
+| 0x121 | 以目标 20 ms 周期发送速度/转角，保留字节置零 |
 | 0x211 / 0x221 | 系统状态、故障、电压和运动反馈 |
 | 0x271 / 0x281 | 四轮转角/轮速 |
 | 0x251..258 / 0x261..268 | 电机高速/低速反馈 |

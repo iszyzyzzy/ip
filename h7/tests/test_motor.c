@@ -88,7 +88,7 @@ static void check_independent_control(void)
     assert(position(3,1,-1,0)==STATUS_OK);
     motor_poll(1,1);
     assert(motor_get(0)->state==MOTOR_RUNNING && motor_get(1)->state==MOTOR_RUNNING);
-    assert(fabsf(motor_get(0)->output-(600.0f+0.001f)*12*3/16384)<0.00001f);
+    assert(fabsf(motor_get(0)->output-(60.0f*3+30.0f*0.001f)*12/16384)<0.00001f);
     assert(motor_get(1)->output==-10.0f);
     assert(motor_get(1)->integral==0);
     assert(identifiers[0]==(MOTOR_GM_ID<=4 ? 0x1feU:0x2feU) && identifiers[1]==MOTOR_DM_ID);
@@ -115,7 +115,12 @@ static void check_pitch_mit(void)
 {
     reset();
     uint8_t feedback[8]={0x11,0x88,0x00,0x7f,0xf7,0xff,30,30};
-    motor_receive(MOTOR_CAN_CHANNEL,MOTOR_DM_FEEDBACK_ID,0,feedback,8,1);
+    assert(!motor_reserved_id(2,0x01) && motor_reserved_id(2,0x02));
+    motor_receive(2,0x11,0,feedback,8,1);
+    assert(!motor_get(MOTOR_DM)->have_feedback);
+    feedback[0]=0x12;
+    motor_receive(2,0x12,0,feedback,8,1);
+    assert(motor_get(MOTOR_DM)->have_feedback);
     uint8_t tune[25]={2};
     const float values[]={20.0f/3.5f,3.5f,0,30,10,12.5f};
     for (unsigned i=0;i<6;i++) put_float(tune+1+4*i,values[i]);
@@ -123,6 +128,7 @@ static void check_pitch_mit(void)
     assert(position(2,0,0.1f,1)==STATUS_OK);
     motor_poll(2,1);
     uint8_t *b=frames[MOTOR_DM];
+    assert(identifiers[MOTOR_DM]==0x02);
     int p=(b[0]<<8)|b[1];
     assert(p>=0x8800+261 && p<=0x8800+263);
     assert(((b[2]<<4)|(b[3]>>4))==2047);

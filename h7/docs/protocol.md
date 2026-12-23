@@ -96,13 +96,13 @@ capabilities bit0=经典 CAN，bit1=CAN FD，bit2=只听，bit3=内部回环，b
 
 ### 电机命令
 
-电机命令 flags=0，channel 必须等于 `motor_config.h` 中的共享通道。所有 f32 为 IEEE754 binary32、小端；位置单位 rad，速度 rad/s。mask bit0 选择 GM6020，bit1 选择 DM4310，仅接受 1、2、3。未选择的电机不改变目标或运行状态，其位置字段忽略。两个电机同时选中时，先检查所有目标，再同时更新；一个无效则整条指令拒绝。
+电机命令 flags=0，channel 必须等于 `motor_config.h` 中的共享通道。所有 f32 为 IEEE754 binary32、小端；位置单位 rad，速度 rad/s。mask bit0 选择 GM6020，bit1 选择 DM4340P，仅接受 1、2、3。未选择的电机不改变目标或运行状态，其位置字段忽略。两个电机同时选中时，先检查所有目标，再同时更新；一个无效则整条指令拒绝。
 
-MOTOR_POSITION 不需要提前使能命令：GM6020 必须已有新鲜反馈，DM4310 自动发送 MIT 使能帧并等待使能反馈。成功 ACK 只表示接受目标，查询 MOTOR_STATUS 获取实际位置和运行状态。目标持续有效，直到新的目标、STOP、故障或 CDC 会话结束。没有 TX_RESULT。首次反馈位置自动作为各自零点，支持连续多圈累计；反馈中断超过 100 ms 后，需要先停止并执行 MOTOR_ZERO 重新建立软件零点。
+MOTOR_POSITION 不需要提前使能命令：GM6020 必须已有新鲜反馈，DM4340P 自动发送 MIT 使能帧并等待使能反馈。成功 ACK 只表示接受目标，查询 MOTOR_STATUS 获取实际位置和运行状态。目标持续有效，直到新的目标、STOP、故障或 CDC 会话结束。没有 TX_RESULT。首次反馈位置自动作为各自零点，支持连续多圈累计；反馈中断超过 100 ms 后，需要先停止并执行 MOTOR_ZERO 重新建立软件零点。
 
-MOTOR_STOP 清零 GM6020 电流、失能 DM4310。MOTOR_ZERO 要求所选电机已停止且反馈新鲜；只修改 H723 的位置参考，不写电机的硬件零点或 Flash。
+MOTOR_STOP 清零 GM6020 电流、失能 DM4340P。MOTOR_ZERO 要求所选电机已停止且反馈新鲜；只修改 H723 的位置参考，不写电机的硬件零点或 Flash。
 
-MOTOR_TUNE 的 motor=1 为 GM6020、2 为 DM4310。六个 f32 按顺序为 position_kp、velocity_kp、velocity_ki、max_velocity、max_output、max_position；只能在停止或故障状态设置。三个增益范围 0～100，max_velocity 为 (0,30] rad/s，max_output 为 (0,3] A / (0,10] Nm，max_position 为 (0,1000] rad，所有数值必须有限。max_position 是目标绝对值上限，不是机械限位检测。参数保存在 RAM。
+MOTOR_TUNE 的 motor=1 为 GM6020、2 为 DM4340P。六个 f32 按顺序为 position_kp、velocity_kp、velocity_ki、max_velocity、max_output、max_position；只能在停止或故障状态设置。三个增益范围 0～100，max_velocity 为 (0,30] rad/s，max_output 为 (0,3] A / (0,10] Nm，max_position 为 (0,1000] rad，所有数值必须有限。max_position 是目标绝对值上限，不是机械限位检测。参数保存在 RAM。
 
 MOTOR_HOME 自 H7 v1.3.0 提供，INFO capabilities 的 0x20 位表示支持。仅停止时可启动单轴寻边。travel 是从启动姿态向任一方向允许的最大角度，min_span 是两端之间需要达到的最小跨度，单位均为 rad。effort 是所选轴的限流 A 或限力矩 N·m。校准期间每 100 ms 查询状态，超过 1 秒未收到查询时停止。
 
@@ -114,7 +114,7 @@ MOTOR_STATUS 成功 ACK 的 command/status 后为两个 32 字节记录，再附
 
 | 记录偏移 | 字段 |
 | --- | --- |
-| 0 | motor u8，1=GM6020、2=DM4310 |
+| 0 | motor u8，1=GM6020、2=DM4340P |
 | 1 | state u8：0 停止、1 等待使能反馈、2 位置控制、3 故障停止 |
 | 2 | fault u8：0 无、1 反馈超时/失去使能、2 驱动故障、3 总线不可用、4 发送阻塞、5 CDC 断开、6 控制周期超时、7 参考失效、8 过温 |
 | 3 | temperature u8，℃；达妙取 MOS/绕组温度较高者 |

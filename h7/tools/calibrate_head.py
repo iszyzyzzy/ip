@@ -14,7 +14,7 @@ LEAD = math.radians(4)
 BACKOFF = math.radians(4)
 AXES = {
     "yaw": ("gm6020", "gm", 1, 0x208, 12.0, 0.9, 0.19, 5.0, 115.0),
-    "pitch": ("dm4310", "dm", 2, 0x11, 20.0 / 3.5, 3.5, 1.15, 8.0, 70.0),
+    "pitch": ("dm4310", "dm", 2, 0x12, 20.0 / 3.5, 3.5, 1.15, 8.0, 70.0),
 }
 
 
@@ -34,7 +34,7 @@ def calibrate(bridge, axis, span_degrees, *, rehome=False, center_degrees=None):
         for frame in reversed(bridge.frames):
             if frame.channel != CHANNEL or frame.can_id != feedback_id or frame.flags or len(frame.data) != 8:
                 continue
-            if axis == "pitch" and frame.data[0] & 15 != 1:
+            if axis == "pitch" and frame.data[0] & 15 != 2:
                 continue
             raw = int.from_bytes(frame.data[:2] if axis == "yaw" else frame.data[1:3], "big")
             if axis == "yaw" and raw >= 8192:

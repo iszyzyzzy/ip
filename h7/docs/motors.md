@@ -1,13 +1,16 @@
 # CDC 双电机位置控制
 
-GM6020 和 DM4310 接在同一条 CAN2 总线上，1 Mbps 经典 CAN、正常模式。H723 通过 PC13 使能这一路电机电源。偏航由 H723 闭环，俯仰支持驱动器内置 MIT 位置闭环；CDC 直接发送目标即可启动控制，省略的电机维持原目标和状态。默认配置在 `Core/Inc/motor_config.h`：
+实车接线：底盘接 CAN1（500 kbit/s），头部两轴和腰部 DM4340 共用 CAN2（1 Mbit/s），CAN3 空闲。当前固件只控制头部两轴。腰部并入前，单独核对其电机 ID 和反馈 ID，避免与下表的头部指令及反馈 ID 冲突。俯仰实装 DM4340P，使用前须核对驱动器的 PMAX、VMAX、TMAX 与固件一致。
+
+GM6020 和 DM4340P 接在同一条 CAN2 总线上，1 Mbps 经典 CAN、正常模式。H723 通过 PC13 使能这一路电机电源。偏航由 H723 闭环，俯仰支持驱动器内置 MIT 位置闭环；CDC 直接发送目标即可启动控制，省略的电机维持原目标和状态。默认配置在 `Core/Inc/motor_config.h`：
 
 | 项目 | 默认值 |
 | --- | --- |
 | 共享通道 | CAN2，PB5 RX / PB6 TX |
 | GM6020 拨码 ID | 4，反馈 ID 0x208，电流指令 ID 0x1FE |
-| DM4310 motor CAN ID | 0x01，MIT 模式 |
-| DM4310 master/反馈 ID | 0x11 |
+| DM4340P motor CAN ID | 0x02，MIT 模式 |
+| DM4340P master/反馈 ID | 0x12 |
+| 腰部 DM4340（CAN2 透传） | MIT，CAN ID 0x01，Master ID 0x11 |
 | 位置参考 | 每个电机首次反馈的位置为自己的 0 rad |
 | 控制周期 | 主循环按 1 ms 调度；停顿超过 10 ms 时停止 |
 | 反馈超时 | 100 ms，DM 首次使能等待最多 300 ms |
@@ -19,7 +22,7 @@ GM6020 和 DM4310 接在同一条 CAN2 总线上，1 Mbps 经典 CAN、正常模
 
 GM6020 在 RoboMaster Assistant 中启用**内置电流环**，拨码设 ID4。[大疆官方 v1.4 手册](https://rm-static.djicdn.com/tem/17348/RoboMaster%20GM6020%E7%9B%B4%E6%B5%81%E6%97%A0%E5%88%B7%E7%94%B5%E6%9C%BA%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E20231013.pdf)要求电机固件至少 1.0.11.2、调参软件至少 2.7；电流环指令使用 0x1FE / 0x2FE，±16384 对应 ±3 A。实车 ID4 占指令最后两个字节，其余槽位发送零电流。
 
-DM4310 在达妙调试软件中设 MIT 模式、motor ID=0x01、master ID=0x11、CAN 1 Mbps。位置、速度和力矩映射采用[达妙官方 STM32 示例](https://github.com/dmBots/motor-control-routine/tree/ae6c1031056908d3d8059f003bd015a9d6b21894/stm32%E4%BE%8B%E7%A8%8B)的 DM4310 参数：位置 ±12.5 rad、速度 ±30 rad/s、力矩 ±10 Nm。电机固件的 PMAX/VMAX/TMAX 必须与这些值一致。v1.3.3 的实车俯仰配置为位置增益 20/3.5、速度增益 3.5、速度积分 0、速度上限 30 rad/s、输出上限 10 N·m。H723 把相对于机械中点的目标换算成驱动器绝对角，发送 MIT Kp=20、Kd=3.5、目标速度和前馈力矩均为零。状态中的指令出力是根据最近反馈计算的估计值，实际出力读电机反馈。配置积分、较低的力矩上限或驱动器无法编码的目标时，H723 在本地闭环并发送限幅力矩。
+DM4340P 在达妙调试软件中设 MIT 模式、motor ID=0x02、master ID=0x12、CAN 1 Mbps。位置、速度和力矩映射采用[达妙官方 STM32 示例](https://github.com/dmBots/motor-control-routine/tree/ae6c1031056908d3d8059f003bd015a9d6b21894/stm32%E4%BE%8B%E7%A8%8B)的编码方式。当前固件沿用原 DM4310 的量程，尚待核对实装驱动器：位置 ±12.5 rad、速度 ±30 rad/s、力矩 ±10 Nm。电机固件的 PMAX/VMAX/TMAX 必须与这些值一致。当前俯仰控制配置为位置增益 20/3.5、速度增益 3.5、速度积分 0、速度上限 30 rad/s、输出上限 10 N·m。H723 把相对于机械中点的目标换算成驱动器绝对角，发送 MIT Kp=20、Kd=3.5、目标速度和前馈力矩均为零。状态中的指令出力是根据最近反馈计算的估计值，实际出力读电机反馈。配置积分、较低的力矩上限或驱动器无法编码的目标时，H723 在本地闭环并发送限幅力矩。
 
 使用其他 CAN 通道/ID 时修改 `motor_config.h` 并重新编译，两电机仍共用其中的一个通道。CAN1、CAN3 可以独立继续使用桥接功能。电机所在通道保持经典 CAN 1 Mbps，其他模式下位置命令会被拒绝。
 
@@ -52,10 +55,10 @@ python3 tools/calibrate_head.py --port /dev/ttyACM0 --axis pitch
 Python API 单位为 **rad**，线上的位置字段也是 rad。命令行 `--gm/--dm` 为方便操作使用**度**，工具负责转换。
 
 ```powershell
-# 同时设置 GM6020=30°、DM4310=-20°，维持位置直到 Ctrl+C。
+# 同时设置 GM6020=30°、DM4340P=-20°，维持位置直到 Ctrl+C。
 python tools\dm_can.py --port COM7 motor-position --channel 2 --gm 30 --dm -20
 
-# 仅控制 DM4310=15°，运行 5 秒后停止。
+# 仅控制 DM4340P=15°，运行 5 秒后停止。
 python tools\dm_can.py --port COM7 motor-position --channel 2 --dm 15 --seconds 5
 
 python tools\dm_can.py --port COM7 motor-status --channel 2
@@ -80,7 +83,7 @@ with Bridge('COM7') as board:
         time.sleep(1)
         board.motor_position(dm=math.radians(10), channel=2)  # GM6020 继续保持 30°。
         time.sleep(1)
-        board.motor_stop(mask=1, channel=2)       # DM4310 继续保持 10°。
+        board.motor_stop(mask=1, channel=2)       # DM4340P 继续保持 10°。
         print(board.motor_status(channel=2))
         time.sleep(1)
     finally:
@@ -93,11 +96,11 @@ with Bridge('COM7') as board:
 
 ## 控制参数
 
-| 参数 | GM6020 | DM4310 |
+| 参数 | GM6020 | DM4340P |
 | --- | --- | --- |
 | position_kp | 12 | 20/3.5 |
-| velocity_kp | 600 × 3/16384 | 3.5 |
-| velocity_ki | 1 × 3/16384 | 0 |
+| velocity_kp | 60 × 3/16384 | 3.5 |
+| velocity_ki | 30/16384 | 0 |
 | max_velocity | 20 rad/s | 30 rad/s |
 | max_output | 3 A | 10 Nm |
 | max_position | ±12.5 rad | ±12.5 rad |

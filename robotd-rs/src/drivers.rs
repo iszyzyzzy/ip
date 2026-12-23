@@ -777,9 +777,10 @@ impl Hardware {
             "位置参考失效",
             "温度超限",
         ];
-        for (i, (key, axis, unit)) in [
-            ("gm6020", &self.cfg.neck.yaw, "A"),
-            ("dm4310", &self.cfg.neck.pitch, "Nm"),
+        // 旧客户端按 dm4310 读取俯仰状态，实装型号单独上报。
+        for (i, (key, model, axis, unit)) in [
+            ("gm6020", "GM6020", &self.cfg.neck.yaw, "A"),
+            ("dm4310", "DM4340P", &self.cfg.neck.pitch, "Nm"),
         ]
         .into_iter()
         .enumerate()
@@ -795,7 +796,7 @@ impl Hardware {
                 f32::from_le_bytes(d[offset..offset + 4].try_into().unwrap()) as f64
             };
             let u = |offset: usize| u32::from_le_bytes(d[offset..offset + 4].try_into().unwrap());
-            self.state["neck"][key] = json!({"state":states[d[1] as usize],"fault":faults[d[2] as usize],"temperature_c":d[3],
+            self.state["neck"][key] = json!({"model":model,"state":states[d[1] as usize],"fault":faults[d[2] as usize],"temperature_c":d[3],
                 "position_rad":f(4),"joint_position_rad":(f(4)-axis.offset_rad)/axis.direction as f64,
                 "position_deg":f(4).to_degrees(),"velocity_rad_s":f(8),"effort":f(12),"target_rad":f(16),"output":f(20),
                 "feedback_time":SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs_f64(),

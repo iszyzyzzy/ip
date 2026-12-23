@@ -253,7 +253,7 @@ class Bridge:
             raise IOError('统计响应长度错误')
         return dict(zip(STAT_NAMES, struct.unpack('<' + 'I' * len(STAT_NAMES), data)))
 
-    def motor_position(self, gm: float | None = None, dm: float | None = None, channel: int = 1):
+    def motor_position(self, gm: float | None = None, dm: float | None = None, channel: int = 2):
         """目标单位为 rad；省略的电机维持原状态，串口保持打开期间持续闭环。"""
         if gm is None and dm is None:
             raise ValueError('至少指定一个电机的位置')
@@ -262,7 +262,7 @@ class Bridge:
         mask = int(gm is not None) | (int(dm is not None) << 1)
         self.request(MOTOR_POSITION, channel, struct.pack('<Bff', mask, gm or 0.0, dm or 0.0))
 
-    def motor_status(self, channel: int = 1) -> dict:
+    def motor_status(self, channel: int = 2) -> dict:
         _, data = self.request(MOTOR_STATUS, channel)
         if len(data) != 68:
             raise IOError('电机状态长度错误')
@@ -280,12 +280,12 @@ class Bridge:
         result['missed_control_ticks'] = struct.unpack_from('<I', data, 64)[0]
         return result
 
-    def motor_stop(self, mask: int = 3, channel: int = 1):
+    def motor_stop(self, mask: int = 3, channel: int = 2):
         if mask not in (1, 2, 3):
             raise ValueError('电机掩码必须为 1、2 或 3')
         self.request(MOTOR_STOP, channel, bytes([mask]))
 
-    def motor_zero(self, mask: int = 3, channel: int = 1):
+    def motor_zero(self, mask: int = 3, channel: int = 2):
         if mask not in (1, 2, 3):
             raise ValueError('电机掩码必须为 1、2 或 3')
         self.request(MOTOR_ZERO, channel, bytes([mask]))
@@ -312,7 +312,7 @@ class Bridge:
 
     def motor_tune(self, motor: int, position_kp: float, velocity_kp: float,
                    velocity_ki: float, max_velocity: float, max_output: float,
-                   max_position: float = 12.5, channel: int = 1):
+                   max_position: float = 12.5, channel: int = 2):
         values = (position_kp, velocity_kp, velocity_ki, max_velocity, max_output, max_position)
         if motor not in (1, 2) or any(not math.isfinite(v) or v < 0 for v in values):
             raise ValueError('电机编号或控制参数无效')
@@ -378,7 +378,7 @@ def main():
     loop.add_argument('--fd', action='store_true')
     position = commands.add_parser('motor-position', help='直接发角度目标，并保持串口打开运行闭环')
     position.add_argument('--gm', type=float, help='GM6020 目标角度，单位度')
-    position.add_argument('--dm', type=float, help='DM4310 目标角度，单位度')
+    position.add_argument('--dm', type=float, help='DM4340P 目标角度，单位度')
     position.add_argument('--seconds', type=float, default=0, help='运行秒数，0 表示直到 Ctrl+C')
     home = commands.add_parser('motor-home', help='在 H7 上低速寻两端并重建软件零点')
     home.add_argument('--axis', choices=('yaw', 'pitch'), required=True)
@@ -400,7 +400,7 @@ def main():
                 command.add_argument('--' + parameter, type=float, required=True)
             command.add_argument('--max-position', type=float, default=12.5)
     for command in (position, *[commands.choices[name] for name in ('motor-status', 'motor-stop', 'motor-zero', 'motor-tune')]):
-        command.add_argument('--channel', type=int, choices=(1, 2, 3), default=1, help='固件 motor_config.h 配置的共享 CAN 通道')
+        command.add_argument('--channel', type=int, choices=(1, 2, 3), default=2, help='固件 motor_config.h 配置的共享 CAN 通道')
     args = parser.parse_args()
     if args.command == 'ports':
         from serial.tools import list_ports
