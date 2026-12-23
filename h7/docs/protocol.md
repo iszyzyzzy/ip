@@ -45,6 +45,7 @@ TX 不接受 ESI 或未知标志。FD 不允许 RTR，BRS 仅能与 FD 同用。
 | 0x06 | PING | 0 | 任意 0～78 字节 |
 | 0x10 | MOTOR_POSITION | 电机共享通道，默认 2 | mask u8、gm_position f32、dm_position f32，共 9 字节 |
 | 0x11 | MOTOR_STATUS | 同上 | 空 |
+| 0x16 | WAIST_REFERENCE | CAN2 | 小端 u16 中心编码、f32 PMAX（rad）。需腰部失能且反馈新鲜，中心 ±90° 不跨编码边界；仅保存在 RAM。 |
 | 0x12 | MOTOR_STOP | 同上 | mask u8 |
 | 0x13 | MOTOR_TUNE | 同上 | motor u8、六个 f32，共 25 字节 |
 | 0x14 | MOTOR_ZERO | 同上 | mask u8 |

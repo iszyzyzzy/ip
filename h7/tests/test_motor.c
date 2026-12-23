@@ -226,8 +226,30 @@ static void check_home(void)
     assert(motor_get(MOTOR_GM)->state==MOTOR_STOPPED && motor_get(MOTOR_GM)->output==0);
 }
 
+static void check_waist(void)
+{
+    reset();
+    uint8_t stop[8]={255,255,255,255,255,255,255,253};
+    uint8_t target[8]={0x80,0,0x7f,0xf0,1,0,7,255};
+    uint8_t feedback[8]={1,0x80,0,0x7f,0xf7,255,30,30};
+    assert(waist_allowed(stop,0) && !waist_allowed(target,0));
+    motor_receive(2,0x11,0,feedback,8,10);
+    assert(waist_reference(32768,12.5f,10)==STATUS_OK);
+    assert(waist_allowed(target,11));
+    assert(!waist_allowed(target,111));
+    target[0]=0x91;
+    assert(!waist_allowed(target,12));
+    target[0]=0x6f;
+    assert(!waist_allowed(target,12));
+    target[0]=0x80;
+    target[7]=0;
+    assert(!waist_allowed(target,13));
+    assert(waist_allowed(stop,200));
+}
+
 int main(void)
 {
+    check_waist();
     check_wire_format(); check_feedback_reference(); check_independent_control();
     check_pitch_mit(); check_faults_and_arming(); check_tuning_and_status(); check_home();
     puts("电机控制检查通过：封包、独立闭环、零点恢复、端点寻边及故障停止");

@@ -119,6 +119,12 @@ static uint8_t send_can(const proto_packet_t *p,unsigned ch)
         id>((p->flags&FLAG_EXT) ? 0x1fffffffU : 0x7ffU) ||
         p->length!=5U+((p->flags&FLAG_RTR) ? 0U : length) ||
         ((p->flags&FLAG_FD) && !(c->mode&1U))) return STATUS_INVALID;
+    if (ch+1U==MOTOR_CAN_CHANNEL && !(p->flags&FLAG_EXT)) {
+        if (id==WAIST_DM_ID && (p->flags || length!=8 || !waist_allowed(p->payload+5,HAL_GetTick())))
+            return STATUS_MOTOR_FAULT;
+        if (id==WAIST_DM_ID+0x100U || id==WAIST_DM_ID+0x200U || id==WAIST_DM_ID+0x300U)
+            return STATUS_BUSY;
+    }
     if (!c->enabled || c->mode==2 || c->mode==3) return STATUS_CLOSED;
     if (c->bus_off || (h->Instance->PSR & FDCAN_PSR_BO)) return STATUS_BUS_OFF;
     unsigned marker;
@@ -160,6 +166,11 @@ static void dispatch(const proto_packet_t *p)
         memcpy(out.payload+2,p->payload,p->length);
         out.length+=p->length;
         status=STATUS_OK;
+    } else if (p->type==CMD_WAIST_REFERENCE && p->channel==MOTOR_CAN_CHANNEL &&
+               !p->flags && p->length==6) {
+        float pmax;
+        memcpy(&pmax,p->payload+2,sizeof(pmax));
+        status=waist_reference(proto_get_u16(p->payload),pmax,HAL_GetTick());
     } else if (p->type>=CMD_MOTOR_POSITION && p->type<=CMD_MOTOR_HOME) {
         status=motor_command(p,&out,HAL_GetTick());
     } else if (p->channel>=1 && p->channel<=CAN_CHANNELS) {

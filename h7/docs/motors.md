@@ -26,7 +26,23 @@ DM4340P 在达妙调试软件中设 MIT 模式、motor ID=0x02、master ID=0x12�
 
 使用其他 CAN 通道/ID 时修改 `motor_config.h` 并重新编译，两电机仍共用其中的一个通道。CAN1、CAN3 可以独立继续使用桥接功能。电机所在通道保持经典 CAN 1 Mbps，其他模式下位置命令会被拒绝。
 
-## 机械限位校准
+## 腰部零位与软限位
+
+腰部 DM-J4340-2EC 没有机械挡块，禁止寻边。先支撑上身、固定底盘并独占 H7。
+以下命令从 h7 目录执行。第一条只查询两台电机量程；记录和恢复都会使腰部失能，不发送运动目标。
+
+```sh
+python3 tools/waist.py --port /dev/ttyACM0
+python3 tools/waist.py --port /dev/ttyACM0 --capture waist.json
+# 重启后使用保存的零位，不按新的姿态重新定中
+python3 tools/waist.py --port /dev/ttyACM0 --restore waist.json
+```
+
+以记录的静止姿态为 0°。H7 对 CAN2 的 0x01 位置 MIT 目标执行 ±90° 检查，
+不接受非零速度、前馈力矩或纯力矩控制。未恢复中心或反馈超时则拒绝使能和目标，
+仍允许失能。软限位只拦截指令，不提供机械制动。输出轴单圈绝对位置不能记录线束整圈扭转。
+
+## 头部机械限位校准
 
 头腰共用 CAN2 时先用 info 确认 H7 为 v1.3.5，旧固件会将俯仰指令发给腰部。H7 在板上完成堵转检测。先停止占用 H7 串口的 robotd，再逐轴调用：
 

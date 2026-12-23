@@ -85,8 +85,48 @@ static void special_dm(uint8_t command,uint8_t data[8])
     data[7]=command;
 }
 
+static struct {
+    uint16_t position,center,radius;
+    uint32_t timestamp;
+    bool valid,disabled;
+} waist;
+
+static bool within_waist(uint16_t raw,uint16_t center,uint16_t radius)
+{
+    int delta=(int)raw-center;
+    return delta>=-(int)radius && delta<=radius;
+}
+
+uint8_t waist_reference(uint16_t center,float pmax,uint32_t now)
+{
+    if (!isfinite(pmax) || pmax<=PI_F/2) return STATUS_INVALID;
+    unsigned radius=(unsigned)(65535.0f*PI_F/(4.0f*pmax));
+    /* 不能跨编码边界取模，否则可能反向绕一整圈。 */
+    if (!radius || center<radius || center+radius>65535U) return STATUS_INVALID;
+    if (!waist.valid || !waist.disabled || now-waist.timestamp>MOTOR_FEEDBACK_TIMEOUT_MS ||
+        !within_waist(waist.position,center,radius)) return STATUS_MOTOR_FAULT;
+    waist.center=center;
+    waist.radius=radius;
+    return STATUS_OK;
+}
+
+bool waist_allowed(const uint8_t *data,uint32_t now)
+{
+    bool special=!memcmp(data,"\xff\xff\xff\xff\xff\xff\xff",7);
+    if (special && data[7]==0xfd) return true;
+    if (!waist.radius || !waist.valid || now-waist.timestamp>MOTOR_FEEDBACK_TIMEOUT_MS ||
+        !within_waist(waist.position,waist.center,waist.radius)) return false;
+    if (special) return data[7]==0xfc;
+    /* 只允许位置 MIT，速度和前馈力矩必须是零码。 */
+    unsigned v=(data[2]<<4)|(data[3]>>4),t=((data[6]&15)<<8)|data[7];
+    unsigned kp=((data[3]&15)<<8)|data[4];
+    return kp && (v==2047 || v==2048) && (t==2047 || t==2048) &&
+           within_waist((data[0]<<8)|data[1],waist.center,waist.radius);
+}
+
 void motor_init(motor_send_fn send,motor_bus_ready_fn ready,motor_cancel_fn cancel)
 {
+    memset(&waist,0,sizeof(waist));
     memset(motors,0,sizeof(motors));
     memset(homes,0,sizeof(homes));
     memset(tx_busy,0,sizeof(tx_busy));
@@ -161,7 +201,12 @@ static void update_position(motor_state_t *m,float raw,float period,uint32_t now
 void motor_receive(unsigned channel,uint32_t id,uint8_t flags,const uint8_t *data,uint8_t length,uint32_t now)
 {
     if (channel!=MOTOR_CAN_CHANNEL || flags || length!=8) return;
-    if (id==0x204U+MOTOR_GM_ID) {
+    if (id==WAIST_DM_FEEDBACK_ID && (data[0]&15U)==WAIST_DM_ID) {
+        waist.valid=(data[0]>>4)<=1;
+        waist.disabled=(data[0]>>4)==0;
+        waist.position=(data[1]<<8)|data[2];
+        waist.timestamp=now;
+    } else if (id==0x204U+MOTOR_GM_ID) {
         uint16_t angle=(uint16_t)((data[0]<<8)|data[1]);
         if (angle>=8192) return;
         motor_state_t *m=&motors[MOTOR_GM];

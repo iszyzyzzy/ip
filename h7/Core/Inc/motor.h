@@ -28,6 +28,8 @@ uint8_t motor_command(const proto_packet_t *request,proto_packet_t *response,uin
 void motor_stop(uint8_t mask,uint8_t fault);
 void motor_bus_reset(unsigned channel);
 uint8_t motor_reserved_id(unsigned channel,uint32_t id);
+uint8_t waist_reference(uint16_t center,float pmax,uint32_t now);
+bool waist_allowed(const uint8_t *data,uint32_t now);
 const motor_state_t *motor_get(unsigned motor);
 void motor_pack_gm(uint8_t id,float current_a,uint8_t data[8]);
 void motor_pack_dm(float torque_nm,uint8_t data[8]);
