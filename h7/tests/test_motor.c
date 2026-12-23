@@ -4,12 +4,12 @@
 #include <stdio.h>
 #include <string.h>
 
-static uint8_t frames[2][8],urgent[2],ready=1,send_result=MOTOR_SEND_OK;
-static uint32_t identifiers[2];
-static unsigned cancelled[2];
+static uint8_t frames[MOTOR_COUNT][8],urgent[MOTOR_COUNT],ready=1,send_result=MOTOR_SEND_OK;
+static uint32_t identifiers[MOTOR_COUNT];
+static unsigned cancelled[MOTOR_COUNT];
 static uint8_t send_stub(unsigned motor,uint16_t id,const uint8_t data[8],uint8_t immediate)
 {
-    assert(motor<2);
+    assert(motor<MOTOR_COUNT);
     memcpy(frames[motor],data,8);
     identifiers[motor]=id; urgent[motor]=immediate;
     return send_result;
@@ -229,22 +229,37 @@ static void check_home(void)
 static void check_waist(void)
 {
     reset();
-    uint8_t stop[8]={255,255,255,255,255,255,255,253};
-    uint8_t target[8]={0x80,0,0x7f,0xf0,1,0,7,255};
+    proto_packet_t p={.type=CMD_WAIST,.channel=2,.length=6},out={0};
     uint8_t feedback[8]={1,0x80,0,0x7f,0xf7,255,30,30};
-    assert(waist_allowed(stop,0) && !waist_allowed(target,0));
-    motor_receive(2,0x11,0,feedback,8,10);
-    assert(waist_reference(32768,12.5f,10)==STATUS_OK);
-    assert(waist_allowed(target,11));
-    assert(!waist_allowed(target,111));
-    target[0]=0x91;
-    assert(!waist_allowed(target,12));
-    target[0]=0x6f;
-    assert(!waist_allowed(target,12));
-    target[0]=0x80;
-    target[7]=0;
-    assert(!waist_allowed(target,13));
-    assert(waist_allowed(stop,200));
+    motor_receive(2,0x11,0,feedback,8,1);
+    assert(motor_command(&p,&out,1)==STATUS_MOTOR_FAULT);
+    assert(waist_reference(32768,12.5f,1)==STATUS_OK);
+    put_float(p.payload,1.58f);
+    assert(motor_command(&p,&out,1)==STATUS_INVALID);
+    put_float(p.payload,0.1f);
+    proto_put_u16(p.payload+4,100);
+    assert(motor_command(&p,&out,1)==STATUS_OK && out.length==38);
+    motor_poll(2,1);
+    assert(identifiers[2]==1 && frames[2][7]==0xfc);
+    feedback[0]=0x11;
+    for (unsigned t=3;t<=302;t++) {
+        motor_receive(2,0x11,0,feedback,8,t);
+        motor_poll(t,1);
+        if (t==11) assert(motor_get(2)->output>1.10f && motor_get(2)->output<1.18f);
+        if (t==51) assert(fabsf(motor_get(2)->target-0.05f)<0.0001f);
+        if (t==150) assert(motor_get(2)->state==MOTOR_RUNNING && motor_get(2)->output<=2.0f);
+    }
+    assert(motor_get(2)->fault==MOTOR_FAULT_HOST && frames[2][7]==0xfd);
+    assert(motor_command(&p,&out,303)==STATUS_OK);
+    put_float(p.payload,-0.01f);
+    proto_put_u16(p.payload+4,0);
+    assert(motor_command(&p,&out,303)==STATUS_OK);
+    motor_poll(303,1);
+    assert(motor_get(2)->output<-1.10f && motor_get(2)->output>-1.18f);
+    feedback[1]=0x91;
+    motor_receive(2,0x11,0,feedback,8,304);
+    motor_poll(304,1);
+    assert(motor_get(2)->fault==MOTOR_FAULT_REFERENCE && frames[2][7]==0xfd);
 }
 
 int main(void)

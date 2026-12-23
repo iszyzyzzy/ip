@@ -2,7 +2,7 @@
 #define MOTOR_H
 #include "protocol.h"
 #include "motor_config.h"
-enum { MOTOR_GM=0, MOTOR_DM=1, MOTOR_COUNT=2 };
+enum { MOTOR_GM=0, MOTOR_DM=1, MOTOR_WAIST=2, MOTOR_COUNT=3 };
 enum { MOTOR_STOPPED=0, MOTOR_STARTING=1, MOTOR_RUNNING=2, MOTOR_FAULT=3 };
 enum { MOTOR_FAULT_NONE=0, MOTOR_FAULT_FEEDBACK=1, MOTOR_FAULT_DRIVER=2,
        MOTOR_FAULT_BUS=3, MOTOR_FAULT_TX=4, MOTOR_FAULT_HOST=5,
@@ -29,7 +29,6 @@ void motor_stop(uint8_t mask,uint8_t fault);
 void motor_bus_reset(unsigned channel);
 uint8_t motor_reserved_id(unsigned channel,uint32_t id);
 uint8_t waist_reference(uint16_t center,float pmax,uint32_t now);
-bool waist_allowed(const uint8_t *data,uint32_t now);
 const motor_state_t *motor_get(unsigned motor);
 void motor_pack_gm(uint8_t id,float current_a,uint8_t data[8]);
 void motor_pack_dm(float torque_nm,uint8_t data[8]);

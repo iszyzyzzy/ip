@@ -598,7 +598,7 @@ impl Hardware {
                 .and_then(|r| r)
             {
                 Ok((board, info)) => {
-                    if info[..3] >= [1, 3, 6][..] && self.cfg.neck.channel == 2 {
+                    if info[..3] >= [1, 3, 8][..] && self.cfg.neck.channel == 2 {
                         match crate::waist::Waist::load() {
                             Ok(w) => self.waist = Some(w),
                             Err(e) => self.offline("waist", &e),
@@ -674,7 +674,7 @@ impl Hardware {
             let channel = self.cfg.neck.channel;
             let b = self.board.as_mut().unwrap();
             if !self.neck_configured {
-                b.motor_stop(channel, 3)?;
+                b.motor_stop(channel, if self.waist.is_some() { 7 } else { 3 })?;
                 b.configure(channel, 1000000)?;
                 b.motor_tune(channel, 1, &self.cfg.neck.yaw.tuning)?;
                 b.motor_tune(channel, 2, &self.cfg.neck.pitch.tuning)?;
@@ -976,9 +976,8 @@ impl Devices for Hardware {
                 .into());
             }
         }
-        if let (Some(w), Some(target)) = (&mut self.waist, &t.waist) {
-            self.state["waist"]["error"] = Value::Null;
-            w.target(target);
+        if let (Some(w), Some(b), Some(target)) = (&mut self.waist, &mut self.board, &t.waist) {
+            w.target(b, target).map_err(|e| DeviceOffline(format!("腰部：{e}")))?;
         }
         Ok(())
     }
@@ -1082,11 +1081,6 @@ impl Devices for Hardware {
         if let Some(b) = &mut self.board {
             for _ in 0..256 {
                 let Some(p) = b.frames.pop_front() else { break };
-                if p.channel == 2 && p.flags == 0 && p.payload.starts_with(&0x11u32.to_le_bytes())
-                    && p.payload.len() == 17 && let Some(w) = &mut self.waist
-                {
-                    w.observe(&p.payload[9..], &mut self.state["waist"]);
-                }
                 if p.channel != self.cfg.chassis.channel || p.flags != 0 || p.payload.len() < 9 {
                     continue;
                 }
@@ -1124,7 +1118,7 @@ impl Devices for Hardware {
         });
         self.state["chassis"]["ready"] = json!(self.chassis_ready());
         if self.channel_ready[1] && let (Some(w), Some(b)) = (&mut self.waist, &mut self.board) {
-            if let Err(e) = w.poll(b) {
+            if let Err(e) = w.poll(b, &mut self.state["waist"]) {
                 let _ = w.stop(b);
                 self.offline("waist", &e);
                 return Err(self.unavailable("waist"));
