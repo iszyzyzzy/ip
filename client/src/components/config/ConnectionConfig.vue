@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SshRescue from "./SshRescue.vue"
 import OnboardSettings from './OnboardSettings.vue'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { Eye, EyeOff, PlugZap, RefreshCw, Save, Unplug } from 'lucide-vue-next'
@@ -159,6 +160,7 @@ async function saveRobotConfig() {
         </div>
       </div>
     </section>
+    <SshRescue />
     <OnboardSettings />
 
     <!-- 桌面端操控与音频设置 -->

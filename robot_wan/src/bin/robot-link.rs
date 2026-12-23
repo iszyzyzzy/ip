@@ -1,5 +1,7 @@
 #[path = "robot_link/voice_channel.rs"]
 mod voice_channel;
+#[path = "robot_link/rescue.rs"]
+mod rescue;
 use std::{
     sync::{Arc, Mutex, atomic::Ordering},
     time::Duration,
@@ -114,6 +116,45 @@ async fn commands(
             "set_gamepad" => gamepad.set_binding(&control.robot, &params).await,
             _ => control.call(method, params, generation).await,
         };
+        let result = match result {
+            Ok(mut value) if method == "nav_query" => {
+                let op = msg["params"]["op"].as_str().unwrap_or_default();
+                let mut meta = json!({});
+                let payload = match op {
+                    "image" | "live_image" if value.is_string() => value.take(),
+                    "export" => {
+                        meta["format"] = json!("archive");
+                        meta["name"] = value["name"].take();
+                        value["base64"].take()
+                    }
+                    "laser" | "walls" | "routes" | "roads" => {
+                        meta["format"] = json!("json");
+                        Value::String(value.to_string())
+                    }
+                    _ => Value::Null,
+                };
+                if let Value::String(text) = payload {
+                    // 给控制续租留出带宽；每个分片都必须是完整 UTF-8。
+                    let mut rest = text.as_str();
+                    while !rest.is_empty() {
+                        if channel.ready_state() != RTCDataChannelState::Open { break; }
+                        if channel.buffered_amount().await > 256 * 1024 {
+                            tokio::time::sleep(Duration::from_millis(15)).await;
+                            continue;
+                        }
+                        let n = rest.floor_char_boundary(24000.min(rest.len()));
+                        let packet = json!({"type":"map_chunk","id":msg["id"],"data":&rest[..n]});
+                        if channel.send_text(packet.to_string()).await.is_err() { break; }
+                        rest = &rest[n..];
+                    }
+                    meta["length"] = json!(text.encode_utf16().count());
+                    Ok(meta)
+                } else {
+                    Ok(value)
+                }
+            }
+            other => other,
+        };
         let _ = channel.send_text(answer(&msg["id"], result)).await;
     }
 }
@@ -141,7 +182,7 @@ async fn push_state(
         let state = control.robot.call("get_state", json!({})).await;
         let (epoch, dropped) = control.snapshot();
         seq += 1;
-        let mut message = json!({"seq":seq,"epoch":epoch,"dropped_drive":dropped,
+        let mut message = json!({"nav":control.nav.snapshot(),"arm_stream":control.arm_status(),"seq":seq,"epoch":epoch,"dropped_drive":dropped,
             "video":*video.borrow(),"mic":*mic.borrow(),"talk":talk.borrow().clone()});
         match state {
             Ok(state) => message["state"] = state,
@@ -232,9 +273,29 @@ impl Session {
         let (video_state, video_rx) = watch::channel("inactive");
         let (mic_state, mic_rx) = watch::channel("inactive");
         let (rpc, rpc_rx) = mpsc::channel(16);
+        // 文件、地图和点云应答不能排在同一串行队列的续租命令之前。
+        let (bulk, bulk_rx) = mpsc::channel(8);
         let (stop, stop_rx) = mpsc::channel(1);
+        let arms = control.clone();
+        let arm_rx = control.arms.subscribe();
+        let nav = control.clone();
+        let monitor = control.clone();
         let mut tasks = vec![
+            tokio::spawn(async move { arms.arm_loop(arm_rx).await }),
+            tokio::spawn(async move { nav.nav.listen().await }),
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    if !monitor.nav.active() { continue; }
+                    let state = monitor.robot.call("get_state", json!({})).await;
+                    if !state.is_ok_and(|s| s["owner"] == "wan/desktop" && s["lease_remaining_ms"].as_u64().unwrap_or(0) > 0)
+                        && let Err(e) = monitor.nav.cancel().await {
+                        eprintln!("失去控制权，导航停止未确认：{e}");
+                    }
+                }
+            }),
             drive_task,
+            tokio::spawn(commands(bulk_rx, control.clone(), talk.clone(), gamepad.clone(), false)),
             tokio::spawn(commands(
                 rpc_rx,
                 control.clone(),
@@ -380,12 +441,17 @@ impl Session {
         pc.on_data_channel(Box::new(move |channel| {
             let control = ctrl.clone();
             let rpc = rpc.clone();
+            let bulk = bulk.clone();
             let stop = stop.clone();
             let video = video_rx.clone();
             let mic = mic_rx.clone();
             let talk = talk_state.clone();
             Box::pin(async move {
                 let label = channel.label();
+                if label == "ssh.v1" {
+                    rescue::attach(channel);
+                    return;
+                }
                 if label == "voice.v1" {
                     voice_channel::attach(channel, control.robot.clone()).await;
                     return;
@@ -394,7 +460,7 @@ impl Session {
                     tokio::spawn(push_state(control, channel, video, mic, talk));
                     return;
                 }
-                if !matches!(label, "drive.v1" | "stop.v1" | "rpc.v1") {
+                if !matches!(label, "arm.v1" | "drive.v1" | "stop.v1" | "rpc.v1") {
                     return;
                 }
                 let weak = Arc::downgrade(&channel);
@@ -402,6 +468,7 @@ impl Session {
                     let weak = weak.clone();
                     let control = control.clone();
                     let rpc = rpc.clone();
+                    let bulk = bulk.clone();
                     let stop = stop.clone();
                     Box::pin(async move {
                         if !message.is_string || message.data.len() > 60_000 {
@@ -418,11 +485,15 @@ impl Session {
                         };
                         match channel.label() {
                             "drive.v1" => control.offer_drive(msg),
+                            "arm.v1" => control.offer_arms(msg),
                             "stop.v1" => {
                                 let _ = stop.try_send((channel, msg, control.generation()));
                             }
                             _ => {
-                                if let Err(e) = rpc.try_send((channel, msg, control.generation())) {
+                                let queue = if msg["method"] == "nav_query"
+                                    && matches!(msg["params"]["op"].as_str(), Some("export" | "upload" | "walls" | "routes" | "roads" | "laser" | "image" | "live_image"))
+                                { &bulk } else { &rpc };
+                                if let Err(e) = queue.try_send((channel, msg, control.generation())) {
                                     let (channel, msg, _) = e.into_inner();
                                     let _ = channel
                                         .send_text(answer(

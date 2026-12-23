@@ -4,7 +4,9 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::navigation::Navigation;
 use crate::rpc::{ApiError, Robot};
+use std::time::{Duration, Instant};
 
 // 放宽公网弱网下的默认租约与底盘看门狗，真失联仍由 robotd 自动停机释权。
 const DEFAULT_LEASE_TTL_MS: u32 = 5_000;
@@ -16,6 +18,7 @@ struct Lease {
     epoch: String,
     ttl_ms: u32,
     seq: u64,
+    arm_seq: u64,
 }
 
 #[derive(Default)]
@@ -24,12 +27,18 @@ struct State {
     generation: u64,
     stopping: bool,
     dropped: u64,
+    last_drive: Option<Instant>,
+    arm_dropped: u64,
+    arm_error: String,
 }
 
 pub struct Control {
     pub robot: Robot,
     state: Mutex<State>,
     pub drive: watch::Sender<Value>,
+    pub arms: watch::Sender<Value>,
+    pub nav: Navigation,
+    started: Instant,
 }
 
 impl Control {
@@ -38,6 +47,9 @@ impl Control {
             robot,
             state: Mutex::default(),
             drive: watch::channel(Value::Null).0,
+            arms: watch::channel(Value::Null).0,
+            nav: Navigation::default(),
+            started: Instant::now(),
         })
     }
 
@@ -86,17 +98,87 @@ impl Control {
     pub async fn drive_loop(&self, mut rx: watch::Receiver<Value>) {
         while rx.changed().await.is_ok() {
             let msg = rx.borrow_and_update().clone();
+            let Ok(_guard) = self.nav.gate.try_lock() else {
+                continue;
+            };
+            if self.nav.active() || self.nav.mapping_pending() {
+                continue;
+            }
             let Some(params) = self.prepare_drive(&msg) else {
                 continue;
             };
+            self.state.lock().unwrap().last_drive = Some(Instant::now());
             if let Err(e) = self.robot.call("drive", params).await {
                 let mut state = self.state.lock().unwrap();
                 if e.code() == tonic::Code::PermissionDenied
-                    && state.lease.as_ref().is_some_and(|l| msg["epoch"] == l.epoch)
+                    && state
+                        .lease
+                        .as_ref()
+                        .is_some_and(|l| msg["epoch"] == l.epoch)
                 {
                     state.lease = None;
                 }
                 state.dropped += 1;
+            }
+        }
+    }
+
+    pub fn arm_status(&self) -> Value {
+        let s = self.state.lock().unwrap();
+        json!({"tick":self.started.elapsed().as_millis(),"dropped":s.arm_dropped,"error":s.arm_error})
+    }
+
+    pub fn offer_arms(&self, frame: Value) {
+        let mut s = self.state.lock().unwrap();
+        if !s.stopping
+            && let Some(l) = &mut s.lease
+            && frame["epoch"] == l.epoch
+            && let Some(seq) = frame["seq"].as_u64().filter(|n| *n > l.arm_seq)
+        {
+            l.arm_seq = seq;
+            self.arms.send_replace(frame);
+        } else {
+            s.arm_dropped += 1;
+        }
+    }
+
+    fn arm_params(&self, frame: &Value) -> Option<Value> {
+        // 回显最近一帧状态的车端时钟，不依赖客户端和树莓派校时。
+        let age = self
+            .started
+            .elapsed()
+            .as_millis()
+            .checked_sub(frame["tick"].as_u64()? as u128)?;
+        let s = self.state.lock().unwrap();
+        let l = s.lease.as_ref()?;
+        if age > 350 || frame["epoch"] != l.epoch || s.stopping {
+            return None;
+        }
+        let mut targets = json!({});
+        for side in ["left_arm", "right_arm"] {
+            if let Some(joints) = frame.get(side) {
+                targets[side] = json!({"joint_rad":joints,"duration_ms":60});
+            }
+        }
+        Some(json!({"token":l.token,"targets":targets}))
+    }
+
+    pub async fn arm_loop(&self, mut rx: watch::Receiver<Value>) {
+        let mut next = tokio::time::Instant::now();
+        while rx.changed().await.is_ok() {
+            tokio::time::sleep_until(next).await;
+            let frame = rx.borrow_and_update().clone();
+            let Some(params) = self.arm_params(&frame) else {
+                self.state.lock().unwrap().arm_dropped += 1;
+                continue;
+            };
+            next = tokio::time::Instant::now() + Duration::from_millis(50);
+            let result = self.robot.call("drive", params).await;
+            let mut s = self.state.lock().unwrap();
+            s.arm_error.clear();
+            if let Err(err) = result {
+                s.arm_dropped += 1;
+                s.arm_error = err.message().into();
             }
         }
     }
@@ -108,7 +190,10 @@ impl Control {
             s.stopping = true;
             s.lease.take()
         };
-        let result = self.robot.call("stop", json!({"latch":true})).await;
+        let (result, nav) = tokio::join!(
+            self.robot.call("stop", json!({"latch":true})),
+            self.nav.cancel()
+        );
         if result.is_err()
             && let Some(lease) = lease
         {
@@ -118,11 +203,15 @@ impl Control {
                 .await;
         }
         self.state.lock().unwrap().stopping = false;
+        nav.map_err(unavailable)?;
         Ok(result?)
     }
 
     pub async fn release(&self) {
         let lease = self.state.lock().unwrap().lease.take();
+        if let Err(e) = self.nav.cancel().await {
+            eprintln!("导航停止未确认：{e}");
+        }
         if let Some(lease) = lease {
             let _ = self
                 .robot
@@ -151,7 +240,16 @@ impl Control {
         params.remove("token");
         let uses_lease = matches!(
             method,
-            "renew" | "release" | "targets" | "run_action" | "cancel_action" | "zero_neck" | "set_capture" | "set_uplink"
+            "renew"
+                | "release"
+                | "targets"
+                | "run_action"
+                | "cancel_action"
+                | "zero_neck"
+                | "set_capture"
+                | "set_uplink"
+                | "set_ai"
+                | "nav_task"
         );
         if uses_lease || method == "acquire" {
             let state = self.state.lock().unwrap();
@@ -168,29 +266,115 @@ impl Control {
                 params.insert("token".into(), json!(lease.token));
             }
         }
+        if method == "nav_query" {
+            return self
+                .nav
+                .query(Value::Object(params))
+                .await
+                .map_err(unavailable);
+        }
+        if method == "nav_task" {
+            let _guard = self.nav.gate.lock().await;
+            self.robot
+                .call("renew", json!({"token":params["token"]}))
+                .await?;
+            if params["op"] != "stop" && params["op"] != "pause" {
+                let state = self.robot.call("get_state", json!({})).await?;
+                if params["op"] == "clear_cost" && !crate::navigation::parked(&state["devices"]["chassis"]) {
+                    return Err(ApiError::new("FAILED_PRECONDITION", "需新鲜的驻车和静止反馈才能清除代价地图"));
+                }
+                if state["teaching_mask"].as_u64().unwrap_or(0) != 0
+                    || state["action"].as_str().is_some_and(|a| !a.is_empty())
+                    || self
+                        .state
+                        .lock()
+                        .unwrap()
+                        .last_drive
+                        .is_some_and(|t| t.elapsed() < Duration::from_millis(700))
+                {
+                    return Err(ApiError::new(
+                        "FAILED_PRECONDITION",
+                        "请先停止手动驾驶、动作或示教",
+                    ));
+                }
+            }
+            if generation != self.generation() {
+                return Err(ApiError::new("ABORTED", "急停中断导航"));
+            }
+            return self
+                .nav
+                .task(Value::Object(params))
+                .await
+                .map_err(unavailable);
+        }
+        if method == "release" {
+            self.nav.cancel().await.map_err(unavailable)?;
+        }
+        if self.nav.active()
+            && (matches!(method, "run_action" | "update_config")
+                || params.contains_key("teaching")
+                || params.get("targets").and_then(|t| t.get("waist")).is_some())
+        {
+            return Err(ApiError::new("FAILED_PRECONDITION", "请先停止导航"));
+        }
+        if matches!(method, "get_ai" | "set_ai") {
+            let body = if method == "set_ai" {
+                self.robot
+                    .call("renew", json!({"token":params["token"]}))
+                    .await?;
+                json!({"settings":params["settings"]})
+            } else {
+                json!({})
+            };
+            return tokio::time::timeout(Duration::from_secs(2), ai_settings(body))
+                .await
+                .map_err(|_| ApiError::new("UNAVAILABLE", "车载语音服务超时"))?
+                .map_err(unavailable);
+        }
         if method == "get_capture" {
-            return crate::media::CaptureSettings::load().map(|s| json!(s))
+            return crate::media::CaptureSettings::load()
+                .map(|s| json!(s))
                 .map_err(|e| ApiError::new("INTERNAL", &e.to_string()));
         }
         if method == "set_capture" {
-            let settings: crate::media::CaptureSettings = serde_json::from_value(Value::Object(params))
+            let settings: crate::media::CaptureSettings =
+                serde_json::from_value(Value::Object(params))
+                    .map_err(|e| ApiError::new("INVALID_ARGUMENT", &e.to_string()))?;
+            settings
+                .save()
                 .map_err(|e| ApiError::new("INVALID_ARGUMENT", &e.to_string()))?;
-            settings.save().map_err(|e| ApiError::new("INVALID_ARGUMENT", &e.to_string()))?;
             return Ok(json!(settings));
         }
         if matches!(method, "get_uplink" | "set_uplink") {
-            use tokio::io::AsyncWriteExt;
             use std::process::Stdio;
+            use tokio::io::AsyncWriteExt;
             params.remove("token");
             let mut child = tokio::process::Command::new("sudo")
                 .args(["-n", "/usr/local/sbin/robot-uplink", method])
-                .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
-                .spawn().map_err(|e| ApiError::new("UNAVAILABLE", &e.to_string()))?;
-            child.stdin.take().unwrap().write_all(&serde_json::to_vec(&params).unwrap()).await
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
                 .map_err(|e| ApiError::new("UNAVAILABLE", &e.to_string()))?;
-            let out = child.wait_with_output().await.map_err(|e| ApiError::new("UNAVAILABLE", &e.to_string()))?;
-            if !out.status.success() { return Err(ApiError::new("FAILED_PRECONDITION", &String::from_utf8_lossy(&out.stderr))); }
-            return serde_json::from_slice(&out.stdout).map_err(|e| ApiError::new("INTERNAL", &e.to_string()));
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(&serde_json::to_vec(&params).unwrap())
+                .await
+                .map_err(|e| ApiError::new("UNAVAILABLE", &e.to_string()))?;
+            let out = child
+                .wait_with_output()
+                .await
+                .map_err(|e| ApiError::new("UNAVAILABLE", &e.to_string()))?;
+            if !out.status.success() {
+                return Err(ApiError::new(
+                    "FAILED_PRECONDITION",
+                    &String::from_utf8_lossy(&out.stderr),
+                ));
+            }
+            return serde_json::from_slice(&out.stdout)
+                .map_err(|e| ApiError::new("INTERNAL", &e.to_string()));
         }
         if method == "targets"
             && params
@@ -220,8 +404,9 @@ impl Control {
         match method {
             "acquire" => {
                 let token = response["token"].as_str().unwrap_or_default().to_owned();
-                let ttl_ms =
-                    response["ttl_ms"].as_u64().unwrap_or(DEFAULT_LEASE_TTL_MS as u64) as u32;
+                let ttl_ms = response["ttl_ms"]
+                    .as_u64()
+                    .unwrap_or(DEFAULT_LEASE_TTL_MS as u64) as u32;
                 let epoch = Uuid::new_v4().to_string();
                 {
                     let mut s = self.state.lock().unwrap();
@@ -231,6 +416,7 @@ impl Control {
                             epoch: epoch.clone(),
                             ttl_ms,
                             seq: 0,
+                            arm_seq: 0,
                         });
                         return Ok(json!({"epoch":epoch,"ttl_ms":ttl_ms}));
                     }
@@ -257,4 +443,45 @@ impl Control {
             _ => Ok(response),
         }
     }
+}
+
+fn unavailable(e: anyhow::Error) -> ApiError {
+    ApiError::new("UNAVAILABLE", &e.to_string())
+}
+
+async fn ai_settings(body: Value) -> anyhow::Result<Value> {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{connect_async, tungstenite::Message};
+    let (mut ws, _) = connect_async("ws://127.0.0.1:8091/settings").await?;
+    ws.send(Message::text(body.to_string())).await?;
+    let msg = ws
+        .next()
+        .await
+        .ok_or_else(|| anyhow::anyhow!("语音服务未应答"))??;
+    let reply: Value = serde_json::from_slice(&msg.into_data())?;
+    if let Some(error) = reply["error"].as_str() {
+        anyhow::bail!("{error}");
+    }
+    Ok(reply)
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn arm_stream_uses_latest_fresh_targets_only() {
+    let control = Control::new(Robot::new("127.0.0.1:50051", None).unwrap());
+    control.state.lock().unwrap().lease = Some(Lease {
+        token: "test".into(), epoch: "a".into(), ttl_ms: 5000, seq: 0, arm_seq: 0,
+    });
+    let tick = control.arm_status()["tick"].clone();
+    for (epoch, seq) in [("a", 1), ("a", 3), ("a", 2), ("old", 9)] {
+        control.offer_arms(json!({"epoch":epoch, "seq":seq, "tick":tick,
+            "left_arm":[0.1,0.2,0.3,0.4], "chassis":{"mode":"SPIN"}}));
+    }
+    let frame = control.arms.borrow().clone();
+    assert_eq!(frame["seq"], 3);
+    let params = control.arm_params(&frame).unwrap();
+    assert_eq!(params["targets"], json!({"left_arm":{"joint_rad":frame["left_arm"], "duration_ms":60}}));
+    assert_eq!(control.arm_status()["dropped"], 2);
+    tokio::time::sleep(Duration::from_millis(360)).await;
+    assert!(control.arm_params(&frame).is_none());
 }

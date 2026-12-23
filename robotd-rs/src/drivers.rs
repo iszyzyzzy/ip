@@ -977,6 +977,7 @@ impl Devices for Hardware {
             }
         }
         if let (Some(w), Some(target)) = (&mut self.waist, &t.waist) {
+            self.state["waist"]["error"] = Value::Null;
             w.target(target);
         }
         Ok(())

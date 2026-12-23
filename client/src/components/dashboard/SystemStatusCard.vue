@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { describeNetwork } from '@/lib/network'
 import { useWanClient } from '@/lib/wan-client'
 
@@ -22,12 +22,19 @@ const chassisStatus = computed(() => {
   if (c.mode.switching || c.ready === false) return '等待模式确认'
   return c.mode.mode === 3 ? '驻车就绪' : '就绪'
 })
-const now = ref(Date.now())
+const intervalMs = ref<number | null>(null)
+const silenceMs = ref(0)
+watch(wan.lastStateAt, (at, prev) => {
+  // 接收周期和断流时长分别计时，不用旧的定时器时间减去新包时间。
+  if (!prev || at <= prev || at - prev > 1500) intervalMs.value = null
+  else intervalMs.value = Math.round((intervalMs.value ?? (at - prev)) * 0.8 + (at - prev) * 0.2)
+  silenceMs.value = 0
+})
 let timer = 0
 
 onMounted(() => {
   timer = window.setInterval(() => {
-    now.value = Date.now()
+    silenceMs.value = Date.now() - wan.lastStateAt.value
   }, 500)
 })
 onUnmounted(() => clearInterval(timer))
@@ -59,7 +66,7 @@ const batteryPondConfig = computed(() => {
 
 const telemetryDelayMs = computed(() => {
   if (!wan.online.value || !wan.lastStateAt.value) return null
-  return Math.max(0, now.value - wan.lastStateAt.value)
+  return silenceMs.value > 1500 ? silenceMs.value : intervalMs.value
 })
 
 const rows = computed(() => {
@@ -89,7 +96,7 @@ const rows = computed(() => {
       tone: wan.online.value ? net.tone : 'dim',
     }, */
     {
-      label: '遥测刷新',
+      label: silenceMs.value > 1500 && wan.online.value && wan.lastStateAt.value ? '遥测中断' : '遥测周期',
       value: telemetryDelayMs.value == null ? '—' : `${telemetryDelayMs.value} ms`,
       tone: telemetryDelayMs.value != null && telemetryDelayMs.value > 1500 ? 'danger' : 'normal',
     },

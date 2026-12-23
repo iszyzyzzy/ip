@@ -3,11 +3,11 @@ import { computed, ref } from 'vue'
 import { useWanClient } from '@/lib/wan-client'
 
 const wan = useWanClient()
-const waist = computed(() => wan.state.value?.devices.waist)
+const waist = computed(() => wan.stateExpired.value ? undefined : wan.state.value?.devices?.waist)
 const actual = computed(() => waist.value?.online ? Math.round(waist.value.joint_position_rad * 180 / Math.PI) : null)
 const draft = ref<number | null>(null)
 const error = ref('')
-const disabled = computed(() => !wan.controlling.value || actual.value === null || !!wan.state.value?.action)
+const disabled = computed(() => !wan.controlling.value || actual.value === null || !!wan.state.value?.action || !!wan.snapshot.value?.nav?.active)
 
 async function send(degrees: number) {
   draft.value = null
@@ -29,7 +29,7 @@ async function send(degrees: number) {
       @change="send(($event.target as HTMLInputElement).valueAsNumber)" @pointercancel="draft = null" />
     <div class="scale"><span>−90°</span><span>0°</span><span>90°</span></div>
     <button class="dv-btn dv-btn-sm" :disabled="disabled" @click="send(0)">腰部回中</button>
-    <small v-if="error" :title="error">{{ error }}</small>
+    <small v-if="error || waist?.error" :title="error || waist?.error">{{ error || waist?.error }}</small>
   </div>
 </template>
 

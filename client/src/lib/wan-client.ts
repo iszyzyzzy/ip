@@ -1,4 +1,5 @@
-import { computed, readonly, ref, shallowRef } from 'vue'
+import { computed, readonly, ref, shallowRef, watch } from 'vue'
+import { DemoSession } from './demo'
 import { clientConfig, loadClientConfig } from './settings'
 import {
   connectSignal,
@@ -19,8 +20,9 @@ import type {
   StateSnapshot,
 } from './types'
 
-type ConnectionPhase = 'idle' | 'signaling' | 'negotiating' | 'connected' | 'error'
+type ConnectionPhase = 'demo' | 'idle' | 'signaling' | 'negotiating' | 'connected' | 'error'
 
+export const demoEnabled = import.meta.env.MODE === 'demo'
 const LEASE_TTL_MS = 5000
 const RENEW_INTERVAL_MS = 1200
 const RPC_TIMEOUT_MS = 5000
@@ -55,6 +57,14 @@ const micAvailable = ref(false)
 const remoteVideoStream = shallowRef<MediaStream | null>(null)
 const remoteAudioStream = shallowRef<MediaStream | null>(null)
 const lastStateAt = ref(0)
+const stateExpired = ref(false)
+watch(lastStateAt, (at, _, cleanup) => {
+  stateExpired.value = false
+  if (!at || phase.value === 'demo') return
+  const timer = window.setTimeout(() => { stateExpired.value = true }, 2000)
+  cleanup(() => clearTimeout(timer))
+})
+let demo: DemoSession | undefined
 const lastVideoFrameAt = ref(0)
 const videoFrozen = ref(false)
 const rtcStats = ref<RtcStatsSummary>({
@@ -76,6 +86,8 @@ let stopChannel: RTCDataChannel | null = null
 
 let sessionGen = 0
 let rpcSeq = 0
+let armChannel: RTCDataChannel | null = null
+let armSeq = 0
 let driveSeq = 0
 let lastStateSeq = 0
 let epochGraceUntil = 0
@@ -89,6 +101,7 @@ const rpcPending = new Map<number, {
   resolve: (val: any) => void
   reject: (err: Error) => void
   timer: number
+  image?: string
 }>()
 
 const LEASE_METHODS = new Set([
@@ -100,6 +113,8 @@ const LEASE_METHODS = new Set([
   'zero_neck',
   'set_capture',
   'set_uplink',
+  'set_ai',
+  'nav_task',
 ])
 
 const reconnecting = ref(false)
@@ -233,6 +248,8 @@ function teardownRtc(reason = '已断开连接') {
   try { stateChannel?.close() } catch { /* ignore */ }
   try { stopChannel?.close() } catch { /* ignore */ }
   rpcChannel = null
+  armChannel?.close()
+  armChannel = null
   driveChannel = null
   stateChannel = null
   stopChannel = null
@@ -247,6 +264,11 @@ function teardownRtc(reason = '已断开连接') {
   activeSid.value = ''
   snapshot.value = null
   state.value = null
+  lastStateAt.value = 0
+  config.value = null
+  configRevision.value = ''
+  actions.value = []
+  sounds.value = []
   backendError.value = null
   lastStateSeq = 0
   videoFrozen.value = false
@@ -269,6 +291,11 @@ function handleChannelMessage(raw: string) {
   } catch {
     return
   }
+  if (msg.type === 'map_chunk') {
+    const waiter = rpcPending.get(msg.id)
+    if (waiter) waiter.image = (waiter.image ?? '') + msg.data
+    return
+  }
   if (msg.type === 'reply' && typeof msg.id === 'number') {
     const waiter = rpcPending.get(msg.id)
     if (!waiter) return
@@ -278,7 +305,13 @@ function handleChannelMessage(raw: string) {
       const text = msg.error.message || msg.error.code || '请求失败'
       waiter.reject(new Error(`${msg.error.code ? msg.error.code + ': ' : ''}${text}`))
     } else {
-      waiter.resolve(msg.result)
+      if (waiter.image && waiter.image.length !== msg.result.length) waiter.reject(new Error('地图传输不完整'))
+      else if (waiter.image && msg.result.format === 'archive') {
+        waiter.resolve({ name: msg.result.name, base64: waiter.image })
+      } else if (waiter.image && msg.result.format === 'json') {
+        try { waiter.resolve(JSON.parse(waiter.image)) }
+        catch { waiter.reject(new Error('地图数据解析失败')) }
+      } else waiter.resolve(waiter.image ?? msg.result)
     }
   }
 }
@@ -352,6 +385,12 @@ async function rpc<T = any>(
   params: Record<string, unknown> = {},
   channelOverride?: RTCDataChannel | null,
 ): Promise<T> {
+  if (demo) {
+    if (LEASE_METHODS.has(method) && !epoch.value && method !== 'release') throw new Error('请先取得演示控制权')
+    const result = demo.call(method, params)
+    demo.sync()
+    return result
+  }
   const ch = channelOverride ?? rpcChannel
   if (!ch || ch.readyState !== 'open') {
     throw new Error('控制通道未就绪')
@@ -366,7 +405,7 @@ async function rpc<T = any>(
     const timer = window.setTimeout(() => {
       rpcPending.delete(id)
       reject(new Error(`命令 ${method} 超时`))
-    }, RPC_TIMEOUT_MS)
+    }, method === 'nav_query' && params.op === 'export' ? 120_000 : RPC_TIMEOUT_MS)
     rpcPending.set(id, {
       resolve: value => {
         if (method === 'update_config') clearLeaseState()
@@ -420,6 +459,7 @@ async function loadSounds() {
 }
 
 async function refreshRobots() {
+  if (demo) return []
   await loadClientConfig()
   ensureSignalBridge()
   if (!signalOnline.value) {
@@ -431,7 +471,7 @@ async function refreshRobots() {
 }
 
 async function connect(retry = false) {
-  if (busy.value) return
+  if (demo || busy.value) return
   if (!retry) { clearTimeout(retryTimer); retryTimer = 0; reconnecting.value = false; resumeControl = true }
   busy.value = true
   errorMessage.value = ''
@@ -484,6 +524,7 @@ async function connect(retry = false) {
     peer.addTransceiver('video', { direction: 'recvonly' })
 
     rpcChannel = peer.createDataChannel('rpc.v1', { ordered: true })
+    armChannel = peer.createDataChannel('arm.v1', { ordered: false, maxRetransmits: 0 })
     driveChannel = peer.createDataChannel('drive.v1', { ordered: false, maxRetransmits: 0 })
     stateChannel = peer.createDataChannel('state.v1', { ordered: false, maxRetransmits: 0 })
     stopChannel = peer.createDataChannel('stop.v1', { ordered: true })
@@ -599,7 +640,33 @@ async function connect(retry = false) {
   }
 }
 
+function startDemo() {
+  if (!demoEnabled || busy.value || reconnecting.value || activeSid.value || pc || demo) return
+  keepSession = false
+  teardownRtc('离线演示')
+  if (signalOnline.value) void disconnectSignal()
+  phase.value = 'demo'
+  errorMessage.value = ''
+  demo = new DemoSession(snap => {
+    snapshot.value = snap
+    state.value = snap.state!
+    lastStateAt.value = Date.now()
+  })
+  epoch.value = 'demo'
+  demo.sync()
+  void loadConfig()
+  void loadActions()
+  void loadSounds()
+}
+
 async function disconnect() {
+  if (demo) {
+    demo.close()
+    demo = undefined
+    errorMessage.value = ''
+    teardownRtc('未连接车辆')
+    return
+  }
   keepSession = false
   reconnecting.value = false
   clearTimeout(retryTimer); retryTimer = 0
@@ -625,8 +692,10 @@ async function acquire(auto = false) {
       clear_latch: auto ? false : !!state.value?.latched,
     })
     epoch.value = res.epoch
+    if (demo) return
     epochGraceUntil = Date.now() + 800
     driveSeq = 0
+    armSeq = 0
     clearInterval(renewTimer)
     renewTimer = window.setInterval(async () => {
       if (!epoch.value) return
@@ -677,6 +746,8 @@ function sendDrive(chassis: {
   steering_rad: number
   yaw_rate_rad_s: number
 }) {
+  if (snapshot.value?.nav?.active || snapshot.value?.nav?.mapping?.pending || state.value?.teaching_mask) return
+  if (demo) return demo.setDrive(chassis)
   if (!epoch.value || !driveChannel || driveChannel.readyState !== 'open') return
   driveSeq += 1
   try {
@@ -747,6 +818,17 @@ async function endTalk() {
   }
 }
 
+type ArmAngles = [number, number, number, number]
+
+// 动捕接入只需给出关节空间目标。网络阻塞时丢帧，不排队重演轨迹。
+function sendArmFrame(frame: { left_arm?: ArmAngles, right_arm?: ArmAngles }) {
+  const stream = snapshot.value?.arm_stream
+  if (!epoch.value || !stream || !armChannel || armChannel.readyState !== 'open' ||
+      armChannel.bufferedAmount || state.value?.teaching_mask || state.value?.action) return false
+  armChannel.send(JSON.stringify({ ...frame, epoch: epoch.value, seq: ++armSeq, tick: stream.tick }))
+  return true
+}
+
 export function useWanClient() {
   return {
     phase: readonly(phase),
@@ -758,6 +840,10 @@ export function useWanClient() {
     activeSid: readonly(activeSid),
     capabilities: readonly(capabilities),
     snapshot: readonly(snapshot),
+    mapping: computed(() => {
+      const nav = snapshot.value?.nav
+      return !!nav?.mapping?.pending.startsWith('map_') || nav?.work?.robotStatus === 2 || nav?.work?.robotMapStatus === 2
+    }),
     state: readonly(state),
     backendError: readonly(backendError),
     config: computed(() => config.value),
@@ -766,12 +852,16 @@ export function useWanClient() {
     sounds: computed(() => sounds.value),
     epoch: readonly(epoch),
     controlling: computed(() => !!epoch.value),
-    online: computed(() => phase.value === 'connected'),
+    online: computed(() => phase.value === 'connected' || (demoEnabled && phase.value === 'demo')),
+    demo: computed(() => demoEnabled && phase.value === 'demo'),
+    stateExpired: readonly(stateExpired),
+    startDemo: demoEnabled ? startDemo : undefined,
+    teachDemoJoint: (side: 'left_arm' | 'right_arm', index: number, rad: number) => demo?.teach(side, index, rad),
     busy: computed(() => busy.value || leaseBusy.value),
     talking: readonly(talking),
-    openVoiceChannel(backend: string) {
+    openRescueChannel() {
       if (!pc || phase.value !== 'connected') throw new Error('请先连接机器人')
-      return pc.createDataChannel('voice.v1', { ordered: true, protocol: backend })
+      return pc.createDataChannel('ssh.v1', { ordered: true })
     },
     selectMicrophone,
     micAvailable: readonly(micAvailable),
@@ -788,6 +878,7 @@ export function useWanClient() {
     release,
     emergencyStop,
     sendDrive,
+    sendArmFrame,
     setTargets,
     runAction,
     cancelAction,
