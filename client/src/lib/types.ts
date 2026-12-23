@@ -193,6 +193,7 @@ export interface RtcStatsSummary {
   rttMs: number | null
   candidateType: string
   iceAddress: string
+  videoCodec: string
   videoFps: number | null
   videoWidth: number | null
   videoHeight: number | null

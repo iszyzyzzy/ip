@@ -30,7 +30,7 @@ use webrtc::{
     api::{
         APIBuilder,
         interceptor_registry::register_default_interceptors,
-        media_engine::{MIME_TYPE_VP8, MediaEngine},
+        media_engine::MediaEngine,
     },
     data_channel::{RTCDataChannel, data_channel_state::RTCDataChannelState},
     ice_transport::{ice_candidate::RTCIceCandidateInit, ice_server::RTCIceServer},
@@ -219,6 +219,7 @@ impl Session {
         ended: mpsc::Sender<String>,
         gamepad: Arc<Gamepad>,
     ) -> Result<Self> {
+        let capture = media::CaptureSettings::load()?;
         let mut m = MediaEngine::default();
         m.register_codec(
             webrtc::rtp_transceiver::rtp_codec::RTCRtpCodecParameters {
@@ -236,11 +237,7 @@ impl Session {
         )?;
         m.register_codec(
             webrtc::rtp_transceiver::rtp_codec::RTCRtpCodecParameters {
-                capability: RTCRtpCodecCapability {
-                    mime_type: MIME_TYPE_VP8.into(),
-                    clock_rate: 90_000,
-                    ..Default::default()
-                },
+                capability: capture.codec.capability(),
                 payload_type: 96,
                 ..Default::default()
             },
@@ -284,8 +281,7 @@ impl Session {
                 ..Default::default()
             })
             .await?);
-        let capture = media::CaptureSettings::load()?;
-        let control = Control::new(robot);
+        let control = Control::new(robot, args.ffmpeg.clone());
         let drive_rx = control.drive.subscribe();
         let drive_control = control.clone();
         let drive_task = tokio::spawn(async move { drive_control.drive_loop(drive_rx).await });
@@ -399,11 +395,7 @@ impl Session {
         }
         if let Some(source) = &args.camera {
             let track = Arc::new(TrackLocalStaticSample::new(
-                RTCRtpCodecCapability {
-                    mime_type: MIME_TYPE_VP8.into(),
-                    clock_rate: 90_000,
-                    ..Default::default()
-                },
+                capture.codec.capability(),
                 "camera".into(),
                 // 遥控图传不应等待监听音轨的抖动缓冲。
                 "robot-video".into(),
@@ -441,7 +433,8 @@ impl Session {
                 loop {
                     let mut settings = capture.clone();
                     if wired { settings.fps = 30; }
-                    eprintln!("图传：{}，{} FPS，维护口加速={wired}", settings.size, settings.fps);
+                    eprintln!("图传：{:?} {}，{} FPS，{} kbps，维护口加速={wired}",
+                        settings.codec, settings.size, settings.fps, settings.rate(wired));
                     video_state.send_replace("starting");
                     let (frames, rx) = watch::channel(Default::default());
                     let camera = media::camera(&args.ffmpeg, &args.camera_format, &source,

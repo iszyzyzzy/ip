@@ -1,18 +1,45 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useWanClient } from '@/lib/wan-client'
 const wan = useWanClient()
 const size = ref('640x480'), fps = ref(15), mic = ref('configured')
+const codecs = [
+  { id: 'vp8', label: 'VP8', hint: '原编码。弱 4G 先用原码率，画面稳定后再逐档提高。' },
+  { id: 'h264', label: 'H.264', hint: '低延迟 x264，最高 720p。建议先试 1.8 Mbps。' },
+  { id: 'vp9', label: 'VP9', hint: '更侧重压缩效率，车端负荷较高。建议先试 15 FPS。' },
+] as const
+type Codec = typeof codecs[number]['id']
+const codec = ref<Codec>('vp8'), bitrate = ref(0)
+const ready = ref(false), canEncode = ref(false)
+const decoders = globalThis.RTCRtpReceiver?.getCapabilities?.('video')?.codecs ?? []
+function supported(id: Codec) {
+  if (id === 'vp8') return true
+  return decoders.some(c => c.mimeType.toLowerCase() === 'video/' + id &&
+    (id !== 'h264' || (/packetization-mode=1/.test(c.sdpFmtpLine ?? '') && /profile-level-id=42/i.test(c.sdpFmtpLine ?? ''))))
+}
+const rate = computed(() => bitrate.value || ({
+  '640x480': 480, '800x600': 720, '1280x720': 1200, '1920x1080': 2400,
+}[size.value] ?? 480))
+const boost = computed(() => size.value === '1280x720' && fps.value === 15)
+const invalid = computed(() => codec.value === 'h264' && size.value === '1920x1080')
+function mbps(kbps: number) { return (kbps / 1000) + ' Mbps' }
 const ssid = ref(''), password = ref(''), prefer = ref('wifi'), saved = ref<string[]>([])
 const netMsg = ref(''), mediaMsg = ref(''), saving = ref(false)
 watch(wan.online, async online => {
   password.value = ''
+  ready.value = canEncode.value = false
+  mediaMsg.value = ''
   if (!online) return
   try {
     const c = await wan.rpc('get_capture')
     size.value = c.size; fps.value = c.fps; mic.value = c.mic
+    canEncode.value = c.codec != null && c.bitrate_kbps != null
+    codec.value = c.codec ?? 'vp8'
+    bitrate.value = c.bitrate_kbps ?? 0
+    ready.value = true
   } catch (e) { mediaMsg.value = String(e) }
   try {
+    if (wan.demo.value) return
     const n = await wan.rpc('get_uplink')
     ssid.value = n.ssid; prefer.value = n.prefer; saved.value = n.saved
   } catch (e) { netMsg.value = String(e) }
@@ -20,8 +47,9 @@ watch(wan.online, async online => {
 async function saveMedia() {
   saving.value = true
   try {
-    await wan.rpc('set_capture', {size: size.value, fps: fps.value, mic: mic.value})
-    mediaMsg.value = '已保存，断开并重新连接后生效。'
+    const encoding = canEncode.value ? { codec: codec.value, bitrate_kbps: bitrate.value } : {}
+    await wan.rpc('set_capture', {size: size.value, fps: fps.value, mic: mic.value, ...encoding})
+    mediaMsg.value = wan.demo.value ? '已更新本次演示设置。' : '已保存，驻车后断开并重新连接即可生效。'
   } catch (e) { mediaMsg.value = String(e) } finally { saving.value = false }
 }
 async function saveNet() {
@@ -36,13 +64,30 @@ async function saveNet() {
   <div class="onboard-grid">
   <section class="dv-card equipment">
     <div class="dv-section-title">车载图传与拾音</div>
+    <div v-if="!ready || canEncode" class="encoding">
+      <div class="choices" role="group" aria-label="视频编码">
+        <button v-for="item in codecs" :key="item.id" class="dv-btn" type="button"
+          :disabled="!supported(item.id) || saving" :aria-pressed="codec === item.id"
+          @click="codec = item.id; mediaMsg = ''">{{ item.label }}{{ supported(item.id) ? '' : '（不支持）' }}</button>
+      </div>
+      <p>{{ codecs.find(c => c.id === codec)?.hint }}</p>
+      <label>目标码率
+        <select v-model.number="bitrate" class="dv-input" @change="mediaMsg = ''">
+          <option :value="0">原档 · 随分辨率</option>
+          <option v-for="n in [480,720,1200,1500,1800,2400,3000,4000,6000]" :key="n" :value="n">{{ mbps(n) }}</option>
+        </select>
+      </label>
+      <p class="rate">{{ boost ? 'Wi-Fi / 4G' : '目标' }} {{ mbps(rate) }}<template v-if="boost"> · 维护网线 30 FPS / {{ mbps(rate * 2) }}</template></p>
+    </div>
+    <p v-else-if="ready">车端 robot-link 更新后可选择编码与码率。</p>
     <label>图传分辨率<select v-model="size" class="dv-input"><option v-for="s in ['640x480','800x600','1280x720','1920x1080']" :key="s" :value="s">{{ s.replace('x',' × ') }}</option></select></label>
     <label>输出帧率<select v-model.number="fps" class="dv-input"><option v-for="n in [10,15,20,30]" :key="n" :value="n">{{n}} FPS</option></select></label>
     <label>回传拾音<select v-model="mic" class="dv-input"><option value="configured">车端默认</option><option value="external">独立麦克风</option><option value="camera">摄像头麦克风</option><option value="mix">两支麦克风混音</option></select></label>
-    <button class="dv-btn" :disabled="!wan.controlling.value || saving" @click="saveMedia">保存采集设置</button>
+    <p v-if="invalid" class="warn">H.264 需要选择 1280 × 720 或更低的分辨率。</p>
+    <button class="dv-btn" :disabled="!ready || !wan.controlling.value || saving || invalid || !supported(codec)" @click="saveMedia">{{ saving ? '正在验证并保存…' : '保存采集设置' }}</button>
     <p v-if="mediaMsg">{{mediaMsg}}</p>
   </section>
-  <section class="dv-card equipment">
+  <section v-if="!wan.demo.value" class="dv-card equipment">
     <div class="dv-section-title">车端联网</div>
     <label>Wi-Fi 名称<input v-model="ssid" class="dv-input" list="known-wifi" autocomplete="off"><datalist id="known-wifi"><option v-for="s in saved" :key="s">{{s}}</option></datalist></label>
     <label>Wi-Fi 密码<input v-model="password" class="dv-input" type="password" placeholder="已有网络留空不修改" autocomplete="new-password"></label>
@@ -54,5 +99,11 @@ async function saveNet() {
 </template>
 <style scoped>
 .onboard-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+.encoding { display: grid; gap: 8px; }
+.choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.choices .dv-btn { width: 100%; justify-content: center; }
+.choices [aria-pressed=true] { color: white; border-color: #00d8ff; background: #006aa8; }
+.equipment .rate { color: #68e5ff; }
+.equipment .warn { color: #ffc45e; }
 .equipment{display:grid;align-content:start;gap:12px;padding:16px}.equipment label{display:grid;gap:5px}.equipment button{justify-self:start}.equipment p{margin:0;color:var(--text-dim)}
 </style>

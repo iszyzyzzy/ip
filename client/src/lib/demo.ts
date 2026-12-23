@@ -36,6 +36,7 @@ function examples(): Action[] {
 
 // 每次进入都新建会话。只产生本地状态快照，不持有信令、设备或持久化接口。
 export class DemoSession {
+  private media = { size: '1280x720', fps: 15, mic: 'configured', codec: 'vp8', bitrate_kbps: 0 }
   config = { ...copy(defaults), waist: { axis: { min_rad: -Math.PI / 4, max_rad: Math.PI / 4 } } }
   records: ActionRecord[] = examples().map(action => ({ action, deleted: false, revision: '1' }))
   private audio?: AudioContext
@@ -272,6 +273,10 @@ export class DemoSession {
     const s = this.state
     switch (method) {
       case 'get_config': return { config: copy(this.config), revision: s.config_revision }
+      case 'get_capture': return copy(this.media)
+      case 'set_capture':
+        this.media = { ...this.media, ...p }
+        return copy(this.media)
       case 'list_actions': return { actions: copy(this.records) }
       case 'list_sounds': return { names: Object.keys(chimes) }
       case 'speaker':

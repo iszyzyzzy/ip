@@ -19,6 +19,7 @@ import {
 } from 'lucide-vue-next'
 import AiSettings from '@/components/config/AiSettings.vue'
 import ConnectionConfig from '@/components/config/ConnectionConfig.vue'
+import OnboardSettings from '@/components/config/OnboardSettings.vue'
 import NavigationPanel from '@/components/config/NavigationPanel.vue'
 import AudioManager from '@/components/config/AudioManager.vue'
 import DiagnosticsPanel from '@/components/config/DiagnosticsPanel.vue'
@@ -106,7 +107,7 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
               :key="item.id"
               class="dv-btn nav-item"
               :disabled="(item.id === 'servo' && !!wan.state.value?.teaching_mask) ||
-                (wan.demo.value && (item.id === 'connection' || item.id === 'gamepad'))"
+                (wan.demo.value && item.id === 'gamepad')"
               :class="{ active: section === item.id }"
               @click="section = item.id"
             >
@@ -120,7 +121,8 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
       <main class="console-main">
         <dv-border-box-13 :color="['#00d8ff', '#1d6fff']">
           <div class="main-inner">
-            <ConnectionConfig v-if="section === 'connection'" />
+            <OnboardSettings v-if="section === 'connection' && wan.demo.value" />
+            <ConnectionConfig v-else-if="section === 'connection'" />
             <NavigationPanel v-else-if="section === 'navigation'" />
             <AudioManager v-else-if="section === 'audio'" />
             <AiSettings v-else-if="section === 'ai'" />

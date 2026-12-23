@@ -34,6 +34,7 @@ struct State {
 
 pub struct Control {
     pub robot: Robot,
+    ffmpeg: String,
     state: Mutex<State>,
     pub drive: watch::Sender<Value>,
     pub arms: watch::Sender<Value>,
@@ -42,9 +43,10 @@ pub struct Control {
 }
 
 impl Control {
-    pub fn new(robot: Robot) -> Arc<Self> {
+    pub fn new(robot: Robot, ffmpeg: String) -> Arc<Self> {
         Arc::new(Self {
             robot,
+            ffmpeg,
             state: Mutex::default(),
             drive: watch::channel(Value::Null).0,
             arms: watch::channel(Value::Null).0,
@@ -342,7 +344,7 @@ impl Control {
                 serde_json::from_value(Value::Object(params))
                     .map_err(|e| ApiError::new("INVALID_ARGUMENT", &e.to_string()))?;
             settings
-                .save()
+                .save(&self.ffmpeg).await
                 .map_err(|e| ApiError::new("INVALID_ARGUMENT", &e.to_string()))?;
             return Ok(json!(settings));
         }
@@ -469,7 +471,7 @@ async fn ai_settings(body: Value) -> anyhow::Result<Value> {
 #[cfg(test)]
 #[tokio::test]
 async fn arm_stream_uses_latest_fresh_targets_only() {
-    let control = Control::new(Robot::new("127.0.0.1:50051", None).unwrap());
+    let control = Control::new(Robot::new("127.0.0.1:50051", None).unwrap(), "ffmpeg".into());
     control.state.lock().unwrap().lease = Some(Lease {
         token: "test".into(), epoch: "a".into(), ttl_ms: 5000, seq: 0, arm_seq: 0,
     });

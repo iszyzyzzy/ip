@@ -75,6 +75,7 @@ const rtcStats = ref<RtcStatsSummary>({
   rttMs: null,
   candidateType: '—',
   iceAddress: '',
+  videoCodec: '',
   videoFps: null,
   videoWidth: null,
   videoHeight: null,
@@ -285,6 +286,7 @@ function teardownRtc(reason = '已断开连接') {
     rttMs: null,
     candidateType: '—',
     iceAddress: '',
+    videoCodec: '',
     videoFps: null,
     videoWidth: null,
     videoHeight: null,
@@ -373,6 +375,7 @@ function startStatsPolling(gen: number) {
       let videoBufferMs: number | null = null
       let iceAddress = ''
       let videoTransportId = ''
+      let videoCodec = ''
       let selectedPairId = ''
 
       report.forEach((stat: any) => {
@@ -381,6 +384,7 @@ function startStatsPolling(gen: number) {
         }
         if (stat.type === 'inbound-rtp' && stat.kind === 'video') {
           videoTransportId = stat.transportId
+          videoCodec = report.get(stat.codecId)?.mimeType?.split('/')[1]?.toUpperCase() ?? ''
           const delay = stat.jitterBufferDelay
           const frames = stat.jitterBufferEmittedCount
           if (Number.isFinite(delay) && Number.isFinite(frames)) {
@@ -423,7 +427,7 @@ function startStatsPolling(gen: number) {
           iceAddress = remote.address || remote.ip || ''
         }
       }
-      rtcStats.value = { rttMs, candidateType, iceAddress, videoFps, videoWidth, videoHeight, bitrateKbps, videoBufferMs }
+      rtcStats.value = { rttMs, candidateType, iceAddress, videoCodec, videoFps, videoWidth, videoHeight, bitrateKbps, videoBufferMs }
     } catch {
       // 忽略统计读取瞬时异常。
     } finally {

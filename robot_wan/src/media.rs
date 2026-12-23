@@ -11,7 +11,7 @@ use voice_decoder::OpusDecoder;
 use robotd::pb::{AudioHeader, AudioPacket, audio_packet::Payload};
 use serde_json::{Value, json};
 use tokio::{
-    io::{AsyncRead, AsyncReadExt},
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader},
     process::Command,
     sync::{mpsc, watch},
     task::JoinHandle,
@@ -26,16 +26,46 @@ use webrtc::{
 
 use crate::rpc::{ApiError, Robot};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VideoCodec {
+    #[default]
+    Vp8,
+    H264,
+    Vp9,
+}
+
+impl VideoCodec {
+    pub fn capability(self) -> webrtc::rtp_transceiver::rtp_codec::RTCRtpCodecCapability {
+        use webrtc::api::media_engine::{MIME_TYPE_H264, MIME_TYPE_VP8, MIME_TYPE_VP9};
+        let (mime, fmtp) = match self {
+            Self::Vp8 => (MIME_TYPE_VP8, ""),
+            Self::H264 => (MIME_TYPE_H264, "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f"),
+            Self::Vp9 => (MIME_TYPE_VP9, "profile-id=0"),
+        };
+        webrtc::rtp_transceiver::rtp_codec::RTCRtpCodecCapability {
+            mime_type: mime.into(),
+            clock_rate: 90_000,
+            sdp_fmtp_line: fmtp.into(),
+            ..Default::default()
+        }
+    }
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct CaptureSettings {
     pub size: String,
     pub fps: u32,
     pub mic: String,
+    #[serde(default)]
+    pub codec: VideoCodec,
+    #[serde(default)]
+    pub bitrate_kbps: u32,
 }
 
 impl Default for CaptureSettings {
     fn default() -> Self {
-        Self { size: "640x480".into(), fps: 15, mic: "configured".into() }
+        Self { size: "640x480".into(), fps: 15, mic: "configured".into(), codec: VideoCodec::Vp8, bitrate_kbps: 0 }
     }
 }
 
@@ -52,15 +82,43 @@ impl CaptureSettings {
             Err(e) => Err(e.into()),
         }
     }
-    pub fn save(&self) -> Result<()> {
+    pub fn rate(&self, wired: bool) -> u32 {
+        let base = match (self.bitrate_kbps, self.size.as_str()) {
+            (0, "1920x1080") => 2400,
+            (0, "1280x720") => 1200,
+            (0, "800x600") => 720,
+            (0, _) => 480,
+            (rate, _) => rate,
+        };
+        if wired { base * 2 } else { base }
+    }
+
+    pub async fn save(&self, ffmpeg: &str) -> Result<()> {
         ensure!(matches!(self.size.as_str(), "640x480"|"800x600"|"1280x720"|"1920x1080") && matches!(self.fps, 10|15|20|30), "不支持的图传档位");
         ensure!(matches!(self.mic.as_str(), "configured"|"camera"|"external"|"mix"), "未知拾音设备");
+        ensure!(matches!(self.bitrate_kbps, 0 | 480..=6000), "码率超出范围");
+        ensure!(self.codec != VideoCodec::H264 || self.size != "1920x1080", "H.264 Level 3.1 最高支持 720p");
+        // 不占用实车摄像头，确认当前 FFmpeg 能输出可分帧的数据后再更新配置。
+        if self.codec != VideoCodec::Vp8 {
+            self.probe(ffmpeg).await?;
+        }
         let path = Self::path();
         std::fs::create_dir_all(path.parent().unwrap())?;
         let tmp = path.with_extension("tmp");
         std::fs::write(&tmp, serde_json::to_vec(self)?)?;
         std::fs::rename(tmp,path)?;
         Ok(())
+    }
+
+    async fn probe(&self, ffmpeg: &str) -> Result<()> {
+        let (frames, mut rx) = watch::channel(Default::default());
+        let (status, _) = watch::channel("starting");
+        let source = format!("color=s={}:r={}", self.size, self.fps);
+        tokio::select! {
+            result = capture(ffmpeg, "lavfi", &source, self, false, &frames, &status) => result,
+            ready = rx.changed() => Ok(ready?),
+            _ = tokio::time::sleep(Duration::from_secs(3)) => anyhow::bail!("车端编码器未及时出帧，请检查 FFmpeg"),
+        }
     }
 }
 
@@ -109,66 +167,61 @@ async fn capture(
         format!("fps={},scale={}", settings.fps, settings.size.replace('x', ":"))
     };
     // 限制关键帧突发，避免蜂窝上行排队；编码前先丢弃不需要的采集帧。
-    let (rate, buffer) = match settings.size.as_str() {
-        "1280x720" if wired => ("2400k", "480k"),
-        "1920x1080" => ("2400k", "480k"),
-        "1280x720" => ("1200k", "240k"),
-        "800x600" => ("720k", "144k"),
-        _ => ("480k", "96k"),
-    };
+    let kbps = settings.rate(wired);
+    let rate = format!("{kbps}k");
+    let buffer = format!("{}k", kbps / 5);
     // 维护口保留相机原始时间间隔，弱光降帧时不能按恒定 30 Hz 推进播放时钟。
     let time_base = if wired { "1:1000".to_string() } else { format!("1:{}", settings.fps) };
-    let mut child = command
-        .args([
-            "-i",
-            source,
-            "-an",
-            "-vf",
-            &filter,
-            "-fps_mode", "passthrough",
-            "-enc_time_base", &time_base,
-            "-c:v",
-            "libvpx",
-            "-threads", "3",
-            "-deadline",
-            "realtime",
-            "-cpu-used",
-            "6",
-            "-lag-in-frames",
-            "0",
-            "-g",
-            &settings.fps.to_string(),
-            "-b:v", rate,
-            "-minrate", rate,
-            "-maxrate", rate,
-            "-bufsize", buffer,
-            "-flush_packets", "1",
-            "-pix_fmt",
-            "yuv420p",
-            "-f",
-            "ivf",
-            "pipe:1",
-        ])
+    command.args(["-i", source, "-an", "-vf", &filter, "-fps_mode", "passthrough",
+        "-enc_time_base", &time_base, "-threads", "3", "-g", &settings.fps.to_string(),
+        "-b:v", &rate, "-maxrate", &rate, "-bufsize", &buffer,
+        "-flush_packets", "1", "-pix_fmt", "yuv420p"]);
+    match settings.codec {
+        VideoCodec::H264 => {
+            // Annex B 不带帧长。读取同一编码包的长度，避免等下一个 AUD 才发出本帧。
+            command.args(["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
+                "-profile:v", "baseline", "-level:v", "3.1", "-bf", "0",
+                "-x264-params", "repeat-headers=1:scenecut=0",
+                "-stats_mux_pre", "pipe:2", "-stats_mux_pre_fmt", "{pts}:{size}", "-f", "h264"])
+                .stderr(Stdio::piped());
+        }
+        codec => {
+            let encoder = if codec == VideoCodec::Vp9 { "libvpx-vp9" } else { "libvpx" };
+            command.args(["-c:v", encoder, "-minrate", &rate, "-deadline", "realtime",
+                "-cpu-used", "6", "-lag-in-frames", "0", "-f", "ivf"]);
+            if codec == VideoCodec::Vp9 {
+                command.args(["-row-mt", "1", "-tile-columns", "1"]);
+            }
+        }
+    }
+    let mut child = command.arg("pipe:1")
         .stdout(Stdio::piped())
         .kill_on_drop(true)
         .spawn()?;
-    let mut stdout = child.stdout.take().unwrap();
-    let mut header = [0; 32];
-    tokio::time::timeout(Duration::from_secs(8), stdout.read_exact(&mut header)).await??;
-    ensure!(
-        &header[..4] == b"DKIF" && &header[8..12] == b"VP80",
-        "FFmpeg 未输出 VP8"
-    );
+    let stdout = child.stdout.as_mut().unwrap();
+    let mut sizes = child.stderr.as_mut().map(|pipe| BufReader::new(pipe).lines());
+    if sizes.is_none() {
+        let mut header = [0; 32];
+        tokio::time::timeout(Duration::from_secs(8), stdout.read_exact(&mut header)).await??;
+        let fourcc = if settings.codec == VideoCodec::Vp9 { b"VP90" } else { b"VP80" };
+        ensure!(&header[..4] == b"DKIF" && &header[8..12] == fourcc, "FFmpeg 输出与协商编码不符");
+    }
     let mut last_pts = None;
     loop {
         let frame = async {
-            let mut header = [0; 12];
-            stdout.read_exact(&mut header).await?;
-            let size = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
-            ensure!((1..=1_048_576).contains(&size), "IVF 帧长度无效");
+            let (pts, size) = if let Some(lines) = &mut sizes {
+                let line = lines.next_line().await?.ok_or_else(|| anyhow::anyhow!("H.264 编码器退出"))?;
+                let (pts, size) = line.split_once(':').ok_or_else(|| anyhow::anyhow!("H.264 编码失败：{line}"))?;
+                (pts.parse::<u64>()?, size.parse::<usize>()?)
+            } else {
+                let mut header = [0; 12];
+                stdout.read_exact(&mut header).await?;
+                (u64::from_le_bytes(header[4..].try_into().unwrap()),
+                 u32::from_le_bytes(header[..4].try_into().unwrap()) as usize)
+            };
+            ensure!((1..=1_048_576).contains(&size), "视频帧长度无效");
             let mut payload = vec![0; size];
             stdout.read_exact(&mut payload).await?;
-            let pts = u64::from_le_bytes(header[4..12].try_into().unwrap());
             let duration = match last_pts.replace(pts) {
                 Some(prev) if wired && pts > prev => Duration::from_millis(pts - prev),
                 _ => Duration::from_secs_f64(1.0 / settings.fps as f64),
@@ -465,6 +518,50 @@ pub async fn microphone(track: Arc<TrackRemote>, pcm: watch::Sender<Option<Pcm>>
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn previous_capture_settings_keep_their_bitrate() {
+        let mut s: CaptureSettings = serde_json::from_str(
+            r#"{"size":"1280x720","fps":15,"mic":"configured"}"#).unwrap();
+        assert_eq!(s.codec, VideoCodec::Vp8);
+        assert_eq!((s.rate(false), s.rate(true)), (1200, 2400));
+        s.bitrate_kbps = 1800;
+        assert_eq!((s.rate(false), s.rate(true)), (1800, 3600));
+    }
+
+    #[tokio::test]
+    #[ignore = "需要带 libvpx、libx264 和 stats_mux_pre 的 FFmpeg"]
+    async fn camera_codecs_packetize() -> Result<()> {
+        for codec in [VideoCodec::Vp8, VideoCodec::H264, VideoCodec::Vp9] {
+            let mut s = CaptureSettings {
+                codec, size: "1280x720".into(), bitrate_kbps: 1800, ..Default::default()
+            };
+            s.probe("ffmpeg").await?;
+            for wired in [false, true] {
+                s.fps = if wired { 30 } else { 15 };
+                let (frames, mut rx) = watch::channel(Default::default());
+                let (status, _) = watch::channel("starting");
+                let mut payloader = codec.capability().payloader_for_codec()?;
+                let source = format!("testsrc2=size=1280x720:rate={}", s.fps);
+                tokio::select! {
+                    res = capture("ffmpeg", "lavfi", &source, &s, wired, &frames, &status) => res?,
+                    res = async {
+                        for _ in 0..8 {
+                            rx.changed().await?;
+                            let frame = rx.borrow_and_update().clone();
+                            assert!((0.03..0.07).contains(&frame.duration.as_secs_f64()), "{codec:?} {:?}", frame.duration);
+                            if codec == VideoCodec::H264 {
+                                assert!(frame.data.starts_with(&[0,0,0,1]));
+                            }
+                            assert!(!payloader.payload(1180, &frame.data)?.is_empty());
+                        }
+                        Ok::<_, anyhow::Error>(())
+                    } => res?,
+                }
+            }
+        }
+        Ok(())
+    }
 
     fn ogg_page(header_type: u8, lacing: &[u8], payload: &[u8]) -> Vec<u8> {
         let mut page = Vec::with_capacity(27 + lacing.len() + payload.len());

@@ -97,6 +97,7 @@ const talkText = computed(() => {
           </span>
           <span class="dv-pill">
             {{ resolutionText }} · {{ wan.rtcStats.value.videoFps ?? 0 }} FPS
+            <template v-if="wan.rtcStats.value.videoCodec"> · {{ wan.rtcStats.value.videoCodec }}</template>
           </span>
           <span v-if="wan.videoDisplayMs.value != null && !wan.videoFrozen.value" class="dv-pill"
             title="最近一秒，视频帧收齐到预计显示的平均耗时，不含采集与网络传输">
