@@ -25,6 +25,7 @@ const summary = computed(() => {
     ['车端信号强度', net ? [netDesc.percent != null ? `${netDesc.percent}%` : '—', netDesc.dbmText, net.technology].filter(Boolean).join(' · ') : '—'],
     ['SSID / 运营商', net ? (netDesc.identity || net.error || '—') : '—'],
     ['视频帧率 / 码率', `${stats.videoFps ?? 0} FPS / ${stats.bitrateKbps ?? 0} kbps`],
+    ['视频接收缓冲', stats.videoBufferMs == null ? '—' : `${stats.videoBufferMs} ms`],
     ['丢弃底盘指令计数', String(snap?.dropped_drive ?? 0)],
     ['喊话通道阶段', snap?.talk ? `${snap.talk.phase} ${snap.talk.message || ''}` : '—'],
   ]

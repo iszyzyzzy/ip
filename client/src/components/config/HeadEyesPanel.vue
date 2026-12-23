@@ -1,15 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { RotateCcw } from 'lucide-vue-next'
 import { useWanClient } from '@/lib/wan-client'
 
-import JoystickPad from '@/components/dashboard/sub/JoystickPad.vue'
-import { useInputController } from '@/lib/input-controller'
+import HeadPose from './HeadPose.vue'
 
 const wan = useWanClient()
 
-const input = useInputController()
-const neckPose = input.neckPose
 const eyesFollow = ref(false)
 
 async function zeroNeck() {
@@ -24,18 +20,6 @@ async function zeroNeck() {
 function blink(left: boolean, right: boolean) {
   wan.setTargets({ blink: { left, right } }).catch(() => {})
 }
-
-const neckFeedback = computed(() => {
-  const n = wan.state.value?.devices?.neck
-  return {
-    yaw: typeof n?.gm6020?.joint_position_rad === 'number'
-      ? `${((n.gm6020.joint_position_rad * 180) / Math.PI).toFixed(1)}°`
-      : '—',
-    pitch: typeof n?.dm4310?.joint_position_rad === 'number'
-      ? `${((n.dm4310.joint_position_rad * 180) / Math.PI).toFixed(1)}°`
-      : '—',
-  }
-})
 
 // ---- 右侧：眼屏参数实时调节 ----
 const draft = ref<Record<string, any> | null>(null)
@@ -201,24 +185,10 @@ const eyeSliders = [
         </span>
       </div>
 
-      <JoystickPad class="neck-pad" :size="190" :spring="false"
-        :disabled="input.headDisabled.value" :disabled-label="input.headStatus.value"
-        :model-x="input.neckStick.x" :model-y="input.neckStick.y" top-label="抬头"
-        @change="(x, y) => input.setNeckStick(x, y, eyesFollow)" />
-
-      <div class="readout-grid mono">
-        <div class="readout-item">
-          <span>偏航目标 / 实际</span>
-          <strong>{{ ((neckPose.yaw * 180) / Math.PI).toFixed(0) }}° / {{ neckFeedback.yaw }}</strong>
-        </div>
-        <div class="readout-item">
-          <span>俯仰目标 / 实际</span>
-          <strong>{{ ((neckPose.pitch * 180) / Math.PI).toFixed(0) }}° / {{ neckFeedback.pitch }}</strong>
-        </div>
-      </div>
+      <HeadPose :eyes-follow="eyesFollow" :eye-settings="dirty ? draft : null" />
 
       <label class="switch-row">
-        <input v-model="eyesFollow" type="checkbox" /> 眼屏注视跟随头部摇杆
+        <input v-model="eyesFollow" :disabled="!wan.online.value || wan.stateExpired.value" type="checkbox" /> 眼屏注视跟随头部调节
       </label>
 
       <div class="btn-grid-3">
@@ -227,14 +197,9 @@ const eyeSliders = [
         <button class="dv-btn dv-btn-sm" :disabled="!wan.controlling.value" @click="blink(true, false)">眨左眼</button>
       </div>
 
-      <div class="btn-grid-2">
-        <button class="dv-btn" :disabled="!input.canCenterHead.value" @click="input.centerHead(eyesFollow)">
-          <RotateCcw :size="14" /> 头部回中
-        </button>
-        <button class="dv-btn dv-btn-warn" :disabled="!wan.controlling.value || !wan.config.value?.neck?.enabled" @click="zeroNeck">
-          设为运行时零点
-        </button>
-      </div>
+      <button class="dv-btn dv-btn-warn" :disabled="!wan.controlling.value || wan.stateExpired.value || !!wan.state.value?.teaching_mask || !wan.config.value?.neck?.enabled" @click="zeroNeck">
+        设为运行时零点
+      </button>
     </section>
 
     <!-- 右栏：眼屏参数与面捕 -->
@@ -255,7 +220,7 @@ const eyeSliders = [
               { v: 'IFACIALMOCAP', l: '手机面捕' },
               { v: 'SIMULATOR', l: '定睛注视' },
             ]"
-            :key="m.v"
+            :key="m.v" :disabled="wan.demo.value && m.v === 'IFACIALMOCAP'"
             class="dv-btn dv-btn-sm"
             :class="{ active: draft.mode === m.v }"
             @click="draft.mode = m.v; changed()"
@@ -365,7 +330,7 @@ const eyeSliders = [
         <div class="btn-grid-2">
           <button class="dv-btn" :disabled="saving" @click="resetEyes">重新载入</button>
           <button class="dv-btn dv-btn-ok" :disabled="!wan.online.value || saving" @click="applyEyes(false)">
-            {{ saving ? '保存中…' : '保存参数到车端' }}
+            {{ saving ? '保存中…' : wan.demo.value ? '保存本次参数' : '保存参数到车端' }}
           </button>
         </div>
       </template>
@@ -376,7 +341,8 @@ const eyeSliders = [
 <style scoped>
 .head-eyes-grid {
   display: grid;
-  grid-template-columns: 320px 1fr;
+  grid-template-columns: clamp(430px, 48%, 620px) minmax(0, 1fr);
+  --head-height: clamp(228px, 38vh, 360px);
   gap: 12px;
   height: 100%;
   padding-right: 4px;
@@ -388,8 +354,6 @@ const eyeSliders = [
   flex-direction: column;
   gap: 10px;
 }
-
-.neck-pad { align-self: center; }
 
 .pad-knob {
   position: absolute;
@@ -425,26 +389,6 @@ const eyeSliders = [
   font-size: 12px;
   color: var(--text-dim);
 }
-
-.readout-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-}
-
-.readout-item {
-  padding: 6px 8px;
-  border: 1px solid rgba(0, 216, 255, 0.2);
-  border-radius: 3px;
-  background: rgba(4, 16, 40, 0.72);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: 11px;
-}
-
-.readout-item span { color: var(--text-dim); }
-.readout-item strong { color: var(--cyan-bright); font-size: 13px; }
 
 .switch-row {
   display: flex;

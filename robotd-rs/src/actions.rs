@@ -128,7 +128,7 @@ pub fn compile(
     Ok(plan)
 }
 
-fn fresh(value: &Value, now: f64) -> bool {
+pub(crate) fn fresh(value: &Value, now: f64) -> bool {
     value["feedback_time"]
         .as_f64()
         .is_some_and(|time| (0.0..=2.0).contains(&(now - time)))

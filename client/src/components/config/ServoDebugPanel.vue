@@ -2,12 +2,20 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { Sliders } from 'lucide-vue-next'
 import { useWanClient } from '@/lib/wan-client'
+import PoseView from '@/components/PoseView.vue'
+import { previewJoints, pwmLimits, toPwm, toRadians, type ArmSide, type Joint } from '@/lib/joints'
+import { usePoseFeedback } from '@/lib/pose'
 
-const props = defineProps<{ arm?: 'left_arm' | 'right_arm' }>()
+const props = defineProps<{ arm?: ArmSide }>()
 const wan = useWanClient()
-const selectedSide = ref<'left_arm' | 'right_arm'>('left_arm')
+const selectedSide = ref<ArmSide>('left_arm')
 const side = computed(() => props.arm ?? selectedSide.value)
-const drafts = reactive<Record<string, number>>({})
+const { pose, devices, pending } = usePoseFeedback()
+const teaching = computed(() => !!wan.state.value?.teaching_mask)
+watch(teaching, () => { drafts.value = {}; calOpen.value = null })
+const drafts = ref<Record<string, number>>({})
+const selected = ref(0)
+const labels = ['肩部侧抬', '肩部前后', '肘部弯曲', '末端旋转']
 const sending = ref(false)
 const msg = ref('')
 
@@ -17,33 +25,69 @@ const calDraft = reactive({ low: 1000, zero: 1500, high: 2000 })
 const calRevision = ref('')
 const calSaving = ref(false)
 
-const armConfig = computed(() => wan.config.value?.[side.value])
+const arms = computed(() => wan.online.value ? wan.config.value : null)
+const armConfig = computed(() => arms.value?.[side.value])
 
-const rows = computed(() => (armConfig.value?.joints ?? []).map((joint: any, index: number) => {
-  const feedback = wan.state.value?.devices?.[side.value]?.[String(index)]
-  const fresh = wan.online.value && !!feedback && !feedback.error && Number.isFinite(feedback.pwm)
-  return {
-    id: joint.id,
-    index,
-    key: `${side.value}-${index}`,
-    joint,
-    feedback,
-    fresh,
-  }
-}))
+function armRows(arm: ArmSide) {
+  const config = arms.value?.[arm]
+  const joints: Joint[] = config?.joints ?? previewJoints
+  return joints.map((joint, index) => {
+    const key = arm + index
+    const feedback = devices.value?.[arm]?.[index]
+    const fresh = !feedback?.error && Number.isFinite(feedback?.pwm)
+    const ready = !!config?.enabled && fresh
+    const canMove = !teaching.value && ready && wan.controlling.value && !wan.state.value?.action && !sending.value
+    const pwm = drafts.value[key] ?? (fresh ? feedback.pwm : joint.center_pwm)
+    // 标定时需要在旧限位之外寻找端点，其余调姿只用已标定的行程。
+    const limits = side.value === arm && calOpen.value === index ? { low: 500, high: 2500 } : pwmLimits(joint)
+    const valid = Number.isInteger(pwm) && pwm >= limits.low && pwm <= limits.high
+    const angle = toRadians(joint, valid ? pwm : fresh ? feedback.pwm : joint.center_pwm)
+    return { index, key, joint, feedback, fresh, ready, canMove, pwm, valid, angle, ...limits }
+  })
+}
 
-watch(rows, values => {
-  for (const row of values) {
-    if (row.fresh && drafts[row.key] == null) {
-      drafts[row.key] = row.feedback.pwm
-    }
+const rows = computed(() => armRows(side.value))
+const waiting = computed(() => pending.value || (!armConfig.value?.enabled ? '本臂未启用'
+  : !rows.value.some(row => row.ready) ? '等待手臂反馈…' : ''))
+const demoTeach = computed(() => wan.demo.value && wan.controlling.value &&
+  !!((wan.state.value?.teaching_mask ?? 0) & (side.value === 'left_arm' ? 1 : 2)))
+const target = computed(() => {
+  const angles = { ...pose.value }
+  const other = side.value === 'left_arm' ? 'right_arm' : 'left_arm'
+  for (const row of [...rows.value, ...armRows(other)]) {
+    if (drafts.value[row.key] != null) angles[row.key] = row.angle
   }
-}, { immediate: true })
+  return angles
+})
+
+watch(side, () => {
+  selected.value = 0
+  calOpen.value = null
+  msg.value = ''
+})
+watch([pending, wan.configRevision], () => { drafts.value = {}; calOpen.value = null })
+
+function resetDrafts() {
+  for (const row of rows.value) delete drafts.value[row.key]
+}
+
+function adjust(index: number, pwm: number) {
+  const row = rows.value[index]
+  selected.value = index
+  drafts.value[row.key] = Math.max(row.low, Math.min(row.high, Math.round(pwm)))
+}
+
+function drag(index: number, radians: number) {
+  if (!rows.value[index].ready) return
+  if (demoTeach.value) wan.teachDemoJoint(side.value, index, radians)
+  else if (!teaching.value) adjust(index, toPwm(rows.value[index].joint, radians))
+}
 
 async function move(index: number, value: number, restoreHold = false) {
-  if (!wan.controlling.value || sending.value || !armConfig.value?.enabled) return
-  if (!Number.isInteger(value) || value < 500 || value > 2500) {
-    msg.value = '舵机位置须为 500～2500 的整数'
+  const row = rows.value[index]
+  if (!row.canMove) return
+  if (!Number.isInteger(value) || (!restoreHold && (value < row.low || value > row.high))) {
+    msg.value = `舵机位置须为 ${row.low}～${row.high} 的整数`
     return
   }
   sending.value = true
@@ -57,6 +101,7 @@ async function move(index: number, value: number, restoreHold = false) {
         restore_hold: restoreHold,
       },
     })
+    if (restoreHold) delete drafts.value[row.key]
   } catch (err) {
     msg.value = String((err as Error).message || err)
   } finally {
@@ -66,20 +111,14 @@ async function move(index: number, value: number, restoreHold = false) {
 
 function nudge(index: number, delta: number) {
   const row = rows.value[index]
-  if (!row) return
-  const base = drafts[row.key] ?? row.feedback?.pwm ?? 1500
-  const next = Math.max(500, Math.min(2500, Math.round(base + delta)))
-  drafts[row.key] = next
-  move(index, next)
+  adjust(index, row.pwm + delta)
+  move(index, drafts.value[row.key])
 }
 
 function openCalibration(index: number) {
   const j = armConfig.value?.joints?.[index]
   if (!j) return
-  const ends = [j.min_rad, j.max_rad].map((a: number) => Math.round(j.center_pwm + a * j.direction * j.pwm_per_rad))
-  calDraft.low = Math.min(...ends)
-  calDraft.zero = j.center_pwm
-  calDraft.high = Math.max(...ends)
+  Object.assign(calDraft, pwmLimits(j), { zero: j.center_pwm })
   calRevision.value = wan.configRevision.value
   calOpen.value = index
 }
@@ -96,15 +135,15 @@ const calError = computed(() => {
 })
 
 async function saveCalibration() {
-  if (calOpen.value == null || calError.value || calSaving.value || !wan.config.value) return
+  if (calOpen.value == null || !rows.value[calOpen.value]?.canMove || calError.value || calSaving.value || !wan.config.value) return
   calSaving.value = true
   msg.value = ''
   try {
     const cfg = JSON.parse(JSON.stringify(wan.config.value))
     const j = cfg[side.value].joints[calOpen.value]
-    const ends = [calDraft.low, calDraft.high].map(p => (p - calDraft.zero) / (j.direction * j.pwm_per_rad))
+    j.center_pwm = calDraft.zero
+    const ends = [calDraft.low, calDraft.high].map(p => toRadians(j, p))
     Object.assign(j, {
-      center_pwm: calDraft.zero,
       min_rad: Math.min(...ends),
       max_rad: Math.max(...ends),
     })
@@ -122,95 +161,86 @@ async function saveCalibration() {
 
 <template>
   <div class="servo-root dv-scroll">
-    <div v-if="!arm" class="top-switch">
-      <div class="side-tabs">
-        <button class="dv-btn" :class="{ active: side === 'left_arm' }" @click="selectedSide = 'left_arm'; calOpen = null">
-          左臂 · U2
-        </button>
-        <button class="dv-btn" :class="{ active: side === 'right_arm' }" @click="selectedSide = 'right_arm'; calOpen = null">
-          右臂 · U3
-        </button>
+    <div v-if="!teaching" class="top-switch">
+      <div v-if="!arm" class="side-tabs">
+        <button class="dv-btn" :class="{ active: side === 'left_arm' }" @click="selectedSide = 'left_arm'">左臂 · U2</button>
+        <button class="dv-btn" :class="{ active: side === 'right_arm' }" @click="selectedSide = 'right_arm'">右臂 · U3</button>
       </div>
+      <span v-if="waiting" class="hint">{{ waiting }}</span>
+      <span v-else-if="!wan.controlling.value" class="hint">仅预览</span>
+      <button class="dv-btn dv-btn-sm" :disabled="!!waiting" @click="resetDrafts">本臂跟随反馈</button>
     </div>
-
+    <div v-if="teaching && !arm" class="msg-banner">手动示教中 · 请托住手臂，在动作预设与示教页采集或恢复保持。</div>
     <div v-if="msg" class="msg-banner">{{ msg }}</div>
-    <div v-if="!armConfig?.enabled" class="dv-card empty-tip">未启用</div>
-
-    <div v-else class="joints-grid">
-      <div v-for="row in rows" :key="row.key" class="dv-card joint-card">
+    <div class="editor" :class="{ teaching }">
+      <section class="preview dv-card">
         <div class="dv-section-title">
-          <span>关节 {{ row.index + 1 }} (ID {{ row.id }})</span>
-          <span class="mono" :class="row.fresh ? 'ok-txt' : 'dim-txt'">
-            {{ row.fresh ? `实测 ${row.feedback.pwm}` : (row.feedback?.error || '无反馈/等待') }}
-          </span>
+          <span>{{ teaching ? (side === 'left_arm' ? '左臂' : '右臂') + (demoTeach ? '模拟' : '实测') : '目标姿态' }}</span>
+          <span v-if="rows[selected].ready" class="angle mono">J{{ selected + 1 }} · {{ (rows[selected].angle * 180 / Math.PI).toFixed(1) }}°</span>
         </div>
-
-        <input
-          type="range"
-          min="500"
-          max="2500"
-          step="1"
-          class="pwm-slider"
-          :value="drafts[row.key] ?? 1500"
-          :disabled="!wan.controlling.value || !row.fresh || sending"
-          @input="drafts[row.key] = Number(($event.target as HTMLInputElement).value)"
-          @change="move(row.index, drafts[row.key]!)"
-        />
-
-        <div class="ctrl-row">
-          <button class="dv-btn dv-btn-sm" :disabled="!wan.controlling.value || !row.fresh || sending" @click="nudge(row.index, -10)">-10</button>
-          <input
-            v-model.number="drafts[row.key]"
-            type="number"
-            min="500"
-            max="2500"
-            class="dv-input mono pwm-num"
-          />
-          <button class="dv-btn dv-btn-sm" :disabled="!wan.controlling.value || !row.fresh || sending" @click="nudge(row.index, 10)">+10</button>
-          <button class="dv-btn dv-btn-sm dv-btn-ok" :disabled="!wan.controlling.value || !row.fresh || sending" @click="move(row.index, drafts[row.key]!)">
-            移动
-          </button>
-        </div>
-
-        <div class="sub-ops">
-          <button
-            class="dv-btn dv-btn-sm"
-            :disabled="!wan.controlling.value || !row.fresh || sending"
-            @click="move(row.index, row.feedback.pwm, true)"
-          >
-            恢复保持
-          </button>
-          <button v-if="!arm" class="dv-btn dv-btn-sm" @click="calOpen === row.index ? (calOpen = null) : openCalibration(row.index)">
-            <Sliders :size="12" /> 标定范围
-          </button>
-        </div>
-
-        <div v-if="calOpen === row.index" class="cal-box">
-          <div class="cal-row" v-for="f in [
-            { k: 'low', label: '最小读数' },
-            { k: 'zero', label: '零位读数' },
-            { k: 'high', label: '最大读数' },
-          ] as const" :key="f.k">
-            <span class="cal-label">{{ f.label }}</span>
-            <input v-model.number="calDraft[f.k]" type="number" min="500" max="2500" class="dv-input mono" />
-            <button
-              class="dv-btn dv-btn-sm"
-              :disabled="!row.fresh"
-              @click="row.fresh && (calDraft[f.k] = row.feedback.pwm)"
-            >
-              取实际值
-            </button>
+        <PoseView :pose="teaching ? pose : target" :inactive="!!waiting" :disabled="teaching && !demoTeach"
+          :locked-joints="rows.map(row => !row.ready)" :eyes="devices?.eyes" :focus="side" :selected="selected" @select="selected = $event" @joint="drag" />
+        <div v-if="demoTeach" class="hint">拖动手臂或编号模拟手摆，再采集位置</div>
+        <div v-else-if="!teaching && !waiting" class="hint">{{ wan.controlling.value ? '滑条松手即发送；拖模型试摆后点「移动」' : '拖动臂段或编号试摆，拖空白处旋转视角' }}</div>
+      </section>
+      <div class="joints-grid">
+        <div v-for="row in rows" :key="row.key" class="dv-card joint-card"
+          :class="{ selected: selected === row.index && row.ready, unavailable: !row.ready }"
+          @pointerdown="selected = row.index" @focusin="selected = row.index">
+          <div class="joint-heading">
+            <strong>J{{ row.index + 1 }} · {{ labels[row.index] }}</strong>
+            <span v-if="armConfig" class="hint">ID {{ row.joint.id }}</span>
+            <span v-if="row.ready" class="mono angle">{{ (row.angle * 180 / Math.PI).toFixed(1) }}°</span>
+            <span v-if="armConfig" class="feedback" :class="{ 'ok-txt': row.fresh }">
+              {{ row.fresh ? (wan.demo.value ? '模拟 ' : '实测 ') + row.feedback.pwm : (row.feedback?.error || '无反馈') }}
+            </span>
           </div>
-          <div v-if="calError" class="cal-err">{{ calError }}</div>
-          <div class="cal-actions">
-            <button v-if="!arm" class="dv-btn dv-btn-sm" @click="calOpen = null">取消</button>
-            <button
-              class="dv-btn dv-btn-sm dv-btn-ok"
-              :disabled="!!calError || !wan.controlling.value || calSaving"
-              @click="saveCalibration"
-            >
-              保存标定
+          <input v-if="!teaching" type="range" :min="row.low" :max="row.high" step="1" class="pwm-slider"
+            :aria-label="labels[row.index]" :value="row.pwm" :disabled="!row.ready || sending"
+            @input="adjust(row.index, ($event.target as HTMLInputElement).valueAsNumber)"
+            @change="move(row.index, ($event.target as HTMLInputElement).valueAsNumber)" />
+          <fieldset v-if="!teaching" class="ctrl-row" :disabled="!row.ready">
+            <button class="dv-btn dv-btn-sm" :disabled="sending || !row.valid" @click="nudge(row.index, -10)">-10</button>
+            <input type="number" :min="row.low" :max="row.high" class="dv-input mono pwm-num"
+              :aria-label="labels[row.index] + ' PWM'" :value="row.ready && Number.isFinite(row.pwm) ? row.pwm : ''"
+              @input="drafts[row.key] = ($event.target as HTMLInputElement).valueAsNumber" />
+            <button class="dv-btn dv-btn-sm" :disabled="sending || !row.valid" @click="nudge(row.index, 10)">+10</button>
+            <button class="dv-btn dv-btn-sm dv-btn-ok" :disabled="!row.canMove || !row.valid" @click="move(row.index, row.pwm)">移动</button>
+            <button v-if="armConfig" class="dv-btn dv-btn-sm" :disabled="!row.canMove"
+              @click="move(row.index, row.feedback.pwm, true)">恢复保持</button>
+            <button v-if="!arm && armConfig?.enabled" class="dv-btn dv-btn-sm"
+              @click="calOpen === row.index ? (calOpen = null) : openCalibration(row.index)">
+              <Sliders :size="12" /> 标定范围
             </button>
+          </fieldset>
+
+          <div v-if="row.ready && calOpen === row.index" class="cal-box">
+            <div class="cal-row" v-for="f in [
+              { k: 'low', label: '最小读数' },
+              { k: 'zero', label: '零位读数' },
+              { k: 'high', label: '最大读数' },
+            ] as const" :key="f.k">
+              <span class="cal-label">{{ f.label }}</span>
+              <input v-model.number="calDraft[f.k]" type="number" min="500" max="2500" class="dv-input mono" />
+              <button
+                class="dv-btn dv-btn-sm"
+                :disabled="!row.fresh"
+                @click="row.fresh && (calDraft[f.k] = row.feedback.pwm)"
+              >
+                取实际值
+              </button>
+            </div>
+            <div v-if="calError" class="cal-err">{{ calError }}</div>
+            <div class="cal-actions">
+              <button v-if="!arm" class="dv-btn dv-btn-sm" @click="calOpen = null">取消</button>
+              <button
+                class="dv-btn dv-btn-sm dv-btn-ok"
+                :disabled="!!calError || !wan.controlling.value || calSaving"
+                @click="saveCalibration"
+              >
+                保存标定
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -225,62 +255,56 @@ async function saveCalibration() {
   gap: 10px;
   height: 100%;
   padding-right: 4px;
+  container-type: inline-size;
 }
-
-.top-switch {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.side-tabs {
-  display: flex;
-  gap: 8px;
-}
-
-.hint {
-  font-size: 12px;
-  color: var(--text-dim);
-}
-
-.joints-grid {
+.top-switch, .side-tabs, .ctrl-row, .joint-heading { display: flex; align-items: center; gap: 8px; }
+.top-switch { gap: 14px; }
+.top-switch > button { margin-left: auto; }
+.teaching .preview { min-height: 284px; }
+.hint, .feedback { color: var(--text-dim); font-size: 12px; }
+.editor {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: minmax(310px, 1fr) minmax(452px, 0.95fr);
+  gap: 12px;
+  flex: 1;
 }
-
-.joint-card {
-  padding: 12px;
+.preview {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  padding: 12px;
+  min-height: 380px;
+  max-height: max(420px, 100vh - 165px);
+  position: sticky;
+  top: 0;
+  background: radial-gradient(ellipse, #12457477, #031127ba),
+    linear-gradient(#00d8ff0a 1px, transparent 1px) 0 0 / 28px 28px,
+    linear-gradient(90deg, #00d8ff0a 1px, transparent 1px) 0 0 / 28px 28px;
 }
-
+.preview .hint { text-align: center; padding: 8px 0 0; }
+.joints-grid { display: grid; gap: 8px; }
+.joint-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 10px 12px;
+  gap: 8px;
+}
+.joint-card.selected { border-color: #ffc369a8; }
+.joint-heading { font-size: 13px; }
+.feedback { margin-left: auto; }
+.angle { color: var(--cyan-bright); font-size: 15px; }
+.selected .angle, .preview .angle { color: #ffc369; }
 .ok-txt { color: #7effcf; }
-.dim-txt { color: var(--text-dim); }
-
-.pwm-slider {
-  width: 100%;
-  accent-color: var(--cyan);
-}
-
-.ctrl-row {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-
-.pwm-num {
-  flex: 1;
-  min-width: 0;
-  text-align: center;
-}
-
-.sub-ops {
-  display: flex;
-  justify-content: space-between;
-  gap: 6px;
+.pwm-slider { width: 100%; margin: 0; accent-color: var(--cyan); cursor: pointer; }
+.ctrl-row { border: 0; min-width: 0; padding: 0; margin: 0; gap: 6px; }
+.unavailable { filter: grayscale(1); opacity: .58; }
+.pwm-slider:disabled { cursor: default; }
+.pwm-num:invalid { border-color: var(--warn); }
+.pwm-num { flex: 1; min-width: 62px; text-align: center; padding: 4px; }
+@container (max-width: 795px) {
+  .editor { grid-template-columns: minmax(252px, 1fr) minmax(298px, 1fr); }
+  .ctrl-row { flex-wrap: wrap; }
+  .preview .hint { line-height: 1.6; }
 }
 
 .cal-box {
@@ -323,9 +347,4 @@ async function saveCalibration() {
   color: var(--cyan-bright);
 }
 
-.empty-tip {
-  padding: 20px;
-  text-align: center;
-  color: var(--text-dim);
-}
 </style>

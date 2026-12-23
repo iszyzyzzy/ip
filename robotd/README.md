@@ -9,7 +9,7 @@ robotd 是上层动作程序、调试工具和遥控程序访问底层设备的�
            │ robot.v1.RobotControl (gRPC)
            ▼
      robotd ── SQLite：配置、校准参数、动作定义
-       ├── USB CDC → H7 → CAN2：GM6020 yaw、DM4340P pitch
+       ├── USB CDC → H7 → CAN2：GM6020 yaw、DM4340P pitch、DM4340 waist
        │                 CAN1：RANGER AIR
        ├── UART2 + RTS → 左臂 4 个总线舵机
        ├── UART3 + RTS → 右臂 4 个总线舵机
@@ -81,9 +81,9 @@ H7 每次连接按数据库参数设置两套位置环；眼屏每次连接应�
 
 ## 设备配置
 
-### H7 与颈部
+### H7 与头腰联动
 
-Rust 实现直接使用 H7 的 [CDC 协议](../h7/docs/protocol.md) 与 [电机接口](../h7/docs/motors.md)。当前固件 使用 CAN2、1 Mbps，GM6020 ID 4，DM4340P ID 0x02、反馈 ID 0x12。腰部 DM4340 走同一 CAN2 透传，MIT 模式，ID 0x01、反馈 ID 0x11。数据库中的 `neck.channel` 要与 H7 固件设置一致。H7 保持 1 ms 实时位置闭环，robotd 发位置目标、停止、调参和读状态。
+Rust 实现直接使用 H7 的 [CDC 协议](../h7/docs/protocol.md) 与 [电机接口](../h7/docs/motors.md)。CAN2 使用 1 Mbps，GM6020 ID 4，DM4340P ID 0x02、反馈 ID 0x12。腰部 DM4340 使用 MIT 模式，ID 0x01、反馈 ID 0x11。数据库中的 `neck.channel` 要与 H7 固件设置一致。H7 保持 1 ms 实时闭环；腰部从独立标定文件恢复中心，robotd 通过 0x18 发送目标、读取状态并续期。
 
 数据库 `neck.yaw/pitch` 包含 `min_rad`、`max_rad`、`direction`、`offset_rad` 及完整 `tuning`。换算为 `H7目标 = direction × 关节角 + offset_rad`。状态额外返回 `joint_position_rad`。实车日常目标范围为偏航 ±80°、俯仰 ±20°，以机械中点为零。启动时允许当前姿态超出日常目标范围。
 
@@ -95,7 +95,7 @@ robotctl zero-neck --mask 3
 
 ### RANGER AIR
 
-协议以用户提供的 [agv.md](../agv.md) 为准，[官方文档](https://agilexsupport.yuque.com/staff-hso6mo/rg519a/wcm8ggdfnogqogko?singleDoc=)。默认 CAN2/500 kbps，也可改为 CAN3；使用标准经典 CAN 帧，大端字节序。
+协议以用户提供的 [agv.md](../agv.md) 为准，[官方文档](https://agilexsupport.yuque.com/staff-hso6mo/rg519a/wcm8ggdfnogqogko?singleDoc=)。本项目默认 CAN1/500 kbps，也可改为 CAN3；使用标准经典 CAN 帧，大端字节序。
 
 | 帧 | robotd 行为 |
 | --- | --- |
@@ -164,7 +164,7 @@ TAS5756M 已预配置，robotd 直接打开系统 ALSA 声卡，不操作驱动�
 
 ## 动作开发
 
-动作预设（`Action.preset`）保存关节角度、可选眼屏表情和默认运动时间 `move_ms`。用 `CapturePreset` 可直接保存当前回读的姿态；它只采集选中的部件，回读失效时拒绝保存。机械臂姿态以弧度存储，执行时按当前标定换算为设备指令。
+动作预设（`Action.preset`）保存关节角度、可选眼屏表情和默认运动时间 `move_ms`。用 `CapturePreset` 可直接保存当前回读的姿态；它只采集选中的部件，回读失效时拒绝保存。勾选腰部时请求 `PresetCapture.waist=true`，保存实测角度 `targets.waist.angle_rad`，预设或序列的运动时间写入 `duration_ms`。腰部平滑插值由 H7 执行，序列自定义曲线仍作用于双臂。机械臂姿态以弧度存储，执行时按当前标定换算为设备指令。
 
 动作序列（`Action.sequence`）只引用预设，不嵌套其他序列。每一步可以覆盖预设的 `move_ms`，并在运动时间后等待 `hold_ms`；计时从目标发送完成开始。启动时展开为执行快照，随后编辑预设只影响下次执行。仍被序列引用的预设不能删除。表情在发送该步目标时切换，保持到下一次显式切换。
 

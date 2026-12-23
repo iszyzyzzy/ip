@@ -74,6 +74,7 @@ const rtcStats = ref<RtcStatsSummary>({
   videoWidth: null,
   videoHeight: null,
   bitrateKbps: null,
+  videoBufferMs: null,
 })
 
 let pc: RTCPeerConnection | null = null
@@ -280,6 +281,7 @@ function teardownRtc(reason = '已断开连接') {
     videoWidth: null,
     videoHeight: null,
     bitrateKbps: null,
+    videoBufferMs: null,
   }
   phase.value = 'idle'
   statusMessage.value = reason
@@ -322,6 +324,7 @@ function startStatsPolling(gen: number) {
   prevBytesReceived = 0
   prevStatsTime = 0
   prevFramesDecoded = 0
+  let lastBuffer: { delay: number, frames: number } | undefined
 
   statsTimer = window.setInterval(async () => {
     if (gen !== sessionGen || !pc) return
@@ -333,6 +336,7 @@ function startStatsPolling(gen: number) {
       let videoWidth: number | null = null
       let videoHeight: number | null = null
       let bitrateKbps: number | null = null
+      let videoBufferMs: number | null = null
       let localCandId = '', remoteCandId = ''
 
       report.forEach((stat: any) => {
@@ -344,6 +348,14 @@ function startStatsPolling(gen: number) {
           remoteCandId = stat.remoteCandidateId || ''
         }
         if (stat.type === 'inbound-rtp' && stat.kind === 'video') {
+          const delay = stat.jitterBufferDelay
+          const frames = stat.jitterBufferEmittedCount
+          if (Number.isFinite(delay) && Number.isFinite(frames)) {
+            if (lastBuffer && frames > lastBuffer.frames && delay >= lastBuffer.delay) {
+              videoBufferMs = Math.round(1000 * (delay - lastBuffer.delay) / (frames - lastBuffer.frames))
+            }
+            lastBuffer = { delay, frames }
+          }
           if (typeof stat.framesPerSecond === 'number') {
             videoFps = Math.round(stat.framesPerSecond)
           }
@@ -369,7 +381,7 @@ function startStatsPolling(gen: number) {
         const remote = report.get(remoteCandId) as any
         if (cand && remote) candidateType = [cand.candidateType, remote.candidateType].includes('relay') ? 'relay' : 'direct'
       }
-      rtcStats.value = { rttMs, candidateType, videoFps, videoWidth, videoHeight, bitrateKbps }
+      rtcStats.value = { rttMs, candidateType, videoFps, videoWidth, videoHeight, bitrateKbps, videoBufferMs }
       const snap = snapshot.value
       videoFrozen.value =
         snap?.video === 'live' &&
@@ -572,6 +584,7 @@ async function connect(retry = false) {
       if (gen !== sessionGen) return
       const stream = event.streams[0] ?? new MediaStream([event.track])
       if (event.track.kind === 'video') {
+        if ('jitterBufferTarget' in event.receiver) event.receiver.jitterBufferTarget = 0
         remoteVideoStream.value = stream
         lastVideoFrameAt.value = Date.now()
       } else if (event.track.kind === 'audio') {

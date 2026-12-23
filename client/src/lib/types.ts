@@ -196,4 +196,5 @@ export interface RtcStatsSummary {
   videoWidth: number | null
   videoHeight: number | null
   bitrateKbps: number | null
+  videoBufferMs: number | null
 }

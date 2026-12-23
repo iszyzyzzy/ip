@@ -98,9 +98,12 @@ function placeHandles(side: number) {
   })
 }
 
+const displayed = new Map<string, number>()
+let lastDraw = 0
+
 function draw() {
   if (!renderer || !width || !height || frame) return
-  frame = requestAnimationFrame(() => {
+  frame = requestAnimationFrame(now => {
     frame = 0
     if (!renderer || !width || !height) return
     const side = armSide()
@@ -122,15 +125,27 @@ function draw() {
     camera.lookAt(center)
     camera.updateProjectionMatrix()
 
+    // 只平滑反馈；手动试摆、拖拽和首次显示必须精确落在目标角。
+    const blend = props.focus && !props.disabled ? 1 : 1 - Math.exp(-Math.min(32, now - lastDraw) / 36)
+    lastDraw = now
+    let moving = false
     for (const [name, axis] of axes) {
       const part = parts.get(name)!
-      part.quaternion.setFromAxisAngle(axis, props.pose[name] ?? 0)
+      const target = props.pose[name]
+      if (target == null) continue
+      const current = displayed.get(name) ?? target
+      let angle = current + (target - current) * blend
+      if (Math.abs(target - angle) < 0.0005) angle = target
+      else moving = true
+      displayed.set(name, angle)
+      part.quaternion.setFromAxisAngle(axis, angle)
     }
     const selected = side ? props.focus! + props.selected : ''
     for (const [mesh, { owner, material }] of armMeshes) {
       mesh.material = owner === selected ? highlight : material
     }
     renderer.render(scene, camera)
+    if (moving) draw()
     if (side && parts.size) {
       placeHandles(side)
     }
@@ -263,7 +278,10 @@ async function loadModel() {
     model.traverse(node => {
       if (node.userData.axis) {
         parts.set(node.name, node)
-        axes.set(node.name, new Vector3().fromArray(node.userData.axis).normalize())
+        const axis = new Vector3().fromArray(node.userData.axis).normalize()
+        // 实车右肘正角向上弯，两个模型的右肘局部轴都与它相反。拾取和绘制共用此轴。
+        if (node.name === 'right_arm2') axis.negate()
+        axes.set(node.name, axis)
       }
       if (!(node instanceof Mesh)) return
       if (!shell.value) {
@@ -290,7 +308,7 @@ async function loadModel() {
 onMounted(() => {
   try {
     renderer = new WebGLRenderer({ canvas: canvas.value, antialias: true, alpha: true })
-    renderer.setPixelRatio(MathUtils.clamp(window.devicePixelRatio, 1.5, 2))
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5))
     const key = new DirectionalLight(0xfff5ec, 1.31)
     key.position.set(-3, 5, 4)
     const rim = new DirectionalLight(0x96dfff, 1.62)

@@ -48,7 +48,7 @@ TX 不接受 ESI 或未知标志。FD 不允许 RTR，BRS 仅能与 FD 同用。
 | 0x16 | WAIST_REFERENCE | CAN2 | 小端 u16 中心编码、f32 PMAX（rad）。需腰部失能且反馈新鲜，中心 ±90° 不跨编码边界；仅保存在 RAM。 |
 | 0x18 | WAIST | CAN2 | v1.3.8 起，小端 f32 相对中心角（rad）+ u16 时长（ms，0 直接设目标），空载荷仅读状态并续期。返回单轴状态，驱动状态最高位表示参考有效且在范围内。 |
 | 0x12 | MOTOR_STOP | 同上 | mask u8 |
-| 0x13 | MOTOR_TUNE | 同上 | motor u8、六个 f32，共 25 字节 |
+| 0x13 | MOTOR_TUNE | 同上 | 头部 motor u8、六个 f32，共 25 字节 |
 | 0x14 | MOTOR_ZERO | 同上 | mask u8 |
 | 0x15 | MOTOR_HOME | 同上 | 启动为 motor u8、travel f32、effort f32、min_span f32。装入已测端点为 motor u8、raw_min f32、raw_max f32。查询为 motor u8 |
 | 0x80 | ACK | 原通道 | command_type u8、status u8、可选数据 |
@@ -112,7 +112,7 @@ MOTOR_HOME 自 H7 v1.3.0 提供，INFO capabilities 的 0x20 位表示支持。�
 
 H7 v1.3.2 可用已确认的原始反馈端点设置机械中点。电机必须停止且有新鲜反馈，当前原始角度必须在输入的机械范围内。编码器跨界时允许 raw_max 小于 raw_min，端点按原始编码器的正方向解释。
 
-MOTOR_STATUS 成功 ACK 的 command/status 后为两个 32 字节记录，再附 missed_control_ticks u32，共 68 字节：
+头部 MOTOR_STATUS 成功 ACK 的 command/status 后为两个 32 字节记录，再附 missed_control_ticks u32，共 68 字节：
 
 | 记录偏移 | 字段 |
 | --- | --- |

@@ -69,14 +69,19 @@ void motor_pack_gm(uint8_t id,float current,uint8_t data[8])
     data[slot*2+1]=(uint8_t)raw;
 }
 
-void motor_pack_dm(float torque,uint8_t data[8])
+static void pack_torque(float torque,float tmax,uint8_t data[8])
 {
     /* 将电机内置 Kp/Kd 置零，位置和速度环只在 H723 上运行，避免重复闭环。 */
     uint16_t p=32767U,v=2047U;
-    uint16_t t=(uint16_t)((clamp(torque,MOTOR_DM_T_MAX)+MOTOR_DM_T_MAX)*4095.0f/(2.0f*MOTOR_DM_T_MAX));
+    uint16_t t=(uint16_t)((clamp(torque,tmax)+tmax)*4095.0f/(2.0f*tmax));
     data[0]=(uint8_t)(p>>8); data[1]=(uint8_t)p;
     data[2]=(uint8_t)(v>>4); data[3]=(uint8_t)((v&15U)<<4);
     data[4]=0; data[5]=0; data[6]=(uint8_t)(t>>8); data[7]=(uint8_t)t;
+}
+
+void motor_pack_dm(float torque,uint8_t data[8])
+{
+    pack_torque(torque,MOTOR_DM_T_MAX,data);
 }
 
 static void special_dm(uint8_t command,uint8_t data[8])
@@ -164,8 +169,7 @@ uint8_t motor_reserved_id(unsigned channel,uint32_t id)
     if (channel!=MOTOR_CAN_CHANNEL) return 0;
     /* 同一条总线不能同时接受上位机原始指令和本地闭环对同一执行器的控制。 */
     return id==0x1feU || id==0x2feU || id==0x1ffU || id==0x2ffU ||
-           id==MOTOR_DM_ID || id==MOTOR_DM_ID+0x100U ||
-           id==MOTOR_DM_ID+0x200U || id==MOTOR_DM_ID+0x300U;
+           (id<0x400U && (id&255U)==MOTOR_DM_ID);
 }
 
 static void update_position(motor_state_t *m,float raw,float period,uint32_t now)
@@ -333,6 +337,11 @@ static void status_payload(proto_packet_t *response,uint32_t now,bool waist_only
         const motor_state_t *m=&motors[i];
         uint8_t *out=response->payload+2+(waist_only ? 0 : i*32);
         out[0]=(uint8_t)(i+1); out[1]=m->state; out[2]=m->fault; out[3]=m->temperature;
+        if (waist_only && !m->fault && m->have_feedback) {
+            if (!m->reference_valid) out[2]=MOTOR_FAULT_REFERENCE;
+            else if (m->driver_state>1) out[2]=MOTOR_FAULT_DRIVER;
+            else if (m->temperature>=MOTOR_TEMPERATURE_LIMIT) out[2]=MOTOR_FAULT_TEMPERATURE;
+        }
         put_float(out+4,m->position); put_float(out+8,m->velocity); put_float(out+12,m->effort);
         put_float(out+16,m->target); put_float(out+20,m->output);
         proto_put_u32(out+24,m->have_feedback ? now-m->feedback_ms : 0xffffffffU);
@@ -604,8 +613,9 @@ void motor_poll(uint32_t now,uint8_t session_active)
                 motor_stop((uint8_t)(1U<<i),MOTOR_FAULT_FEEDBACK);
             else if (m->state==MOTOR_STARTING && now-m->started_ms>MOTOR_ARM_TIMEOUT_MS)
                 motor_stop((uint8_t)(1U<<i),MOTOR_FAULT_FEEDBACK);
-            else if (m->state==MOTOR_STARTING && online(m,now) && m->driver_state==1)
+            else if (m->state==MOTOR_STARTING && online(m,now) && m->driver_state==1) {
                 m->state=MOTOR_RUNNING;
+            }
         }
         uint8_t homing=home_active(&homes[i]);
         if (homing && m->state==MOTOR_RUNNING) home_step(i,now,elapsed*0.001f);

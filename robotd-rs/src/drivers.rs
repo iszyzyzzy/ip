@@ -17,6 +17,7 @@ use tonic::transport::{Channel, Endpoint};
 pub trait Devices: Send {
     fn begin(&mut self) -> Result<()>;
     fn apply(&mut self, t: &pb::Targets) -> Result<()>;
+    fn teach(&mut self, index: usize, free: bool) -> Result<()>;
     fn configure_eyes(&mut self, settings: &Value, connect_tracking: bool) -> Result<()>;
     fn release_control(&mut self) -> Result<()>;
     fn stop(&mut self) -> Result<()>;
@@ -29,6 +30,7 @@ pub trait Devices: Send {
 
 #[derive(Default)]
 pub struct Simulated {
+    pub waist: Option<f64>,
     events: std::collections::VecDeque<Value>,
 }
 impl Simulated {
@@ -46,7 +48,14 @@ impl Devices for Simulated {
         Ok(())
     }
     fn apply(&mut self, t: &pb::Targets) -> Result<()> {
+        if let Some(w) = t.waist {
+            self.waist = Some(w.yaw_rad);
+        }
         self.record("targets", serde_json::to_value(t)?);
+        Ok(())
+    }
+    fn teach(&mut self, index: usize, free: bool) -> Result<()> {
+        self.record("teach", json!({"arm":index, "free":free}));
         Ok(())
     }
     fn configure_eyes(&mut self, settings: &Value, connect_tracking: bool) -> Result<()> {
@@ -79,7 +88,12 @@ impl Devices for Simulated {
         Ok(())
     }
     fn snapshot(&self) -> Value {
-        json!({"feedback_kind":"simulated","events":self.events})
+        let mut state = json!({"feedback_kind":"simulated","events":self.events});
+        if let Some(angle) = self.waist {
+            state["waist"] = json!({"online":true,"joint_position_rad":angle,"feedback_age_ms":0,"fault":"无",
+                "feedback_time": SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64()});
+        }
+        state
     }
 }
 
@@ -562,7 +576,8 @@ impl Hardware {
         if now >= self.next_arm[i] && arm.pending.is_none() {
             arm.query(self.poll_index[i])?;
             self.poll_index[i] = (self.poll_index[i] + 1) % 4;
-            self.next_arm[i] = now + Duration::from_millis(100);
+            // 每个轮询周期只查一颗，回包未到时仍由 pending 阻止重发。
+            self.next_arm[i] = now + Duration::from_millis(20);
         }
         Ok(())
     }
@@ -640,7 +655,7 @@ impl Hardware {
             let stopped = if i == 0 {
                 b.send(self.cfg.chassis.channel, 0x111, &[0; 8])
             } else {
-                b.motor_stop(self.cfg.neck.channel, 3)
+                b.motor_stop(self.cfg.neck.channel, if self.waist.is_some() { 7 } else { 3 })
             };
             if let Err(stop) = stopped {
                 eprintln!("{key} 停止未确认：{stop:#}");
@@ -676,8 +691,9 @@ impl Hardware {
             if !self.neck_configured {
                 b.motor_stop(channel, if self.waist.is_some() { 7 } else { 3 })?;
                 b.configure(channel, 1000000)?;
-                b.motor_tune(channel, 1, &self.cfg.neck.yaw.tuning)?;
-                b.motor_tune(channel, 2, &self.cfg.neck.pitch.tuning)?;
+                let n = &self.cfg.neck;
+                b.motor_tune(channel, 1, &n.yaw.tuning)?;
+                b.motor_tune(channel, 2, &n.pitch.tuning)?;
                 self.neck_configured = true;
             }
             if let Some(path) = std::env::var_os("ROBOTD_HEAD_ENCODERS") {
@@ -888,6 +904,27 @@ impl Hardware {
     }
 }
 impl Devices for Hardware {
+    fn teach(&mut self, i: usize, free: bool) -> Result<()> {
+        if self.arms[i].is_none() {
+            return Err(self.unavailable(ARM_NAMES[i]));
+        }
+        if free {
+            self.stop_waist()?;
+        }
+        let cmd = if free { "PULK" } else { "PULR" };
+        self.finish_arm_pending(i)
+            .and_then(|arm| {
+                for index in 0..4 {
+                    let id = arm.cfg.joints[index].id;
+                    arm.send(format!("#{id:03}{cmd}!").as_bytes())?;
+                }
+                Ok(())
+            })
+            .map_err(|e| self.arm_failed(i, e))?;
+        // 采集必须等卸力后的新位置，不能沿用松手前的反馈。
+        self.state[ARM_NAMES[i]] = json!({"online":true});
+        Ok(())
+    }
     fn begin(&mut self) -> Result<()> {
         if self.chassis_owner == ChassisOwner::AwaitAcquire && self.can_return() {
             self.chassis_owner = ChassisOwner::Host;
@@ -1022,8 +1059,9 @@ impl Devices for Hardware {
             });
         }
         let channel = self.cfg.neck.channel;
+        let mask = if self.waist.is_some() { 7 } else { 3 };
         if self.channel_ready[1]
-            && let Err(e) = self.board()?.motor_stop(channel, 3)
+            && let Err(e) = self.board()?.motor_stop(channel, mask)
         {
             self.channel_failed(1, e);
         }
@@ -1129,7 +1167,7 @@ impl Devices for Hardware {
             if let Err(e) = self.neck_status() {
                 self.channel_failed(1, e);
             }
-            self.next_neck = now + Duration::from_millis(200);
+            self.next_neck = now + Duration::from_millis(60);
         }
         for i in 0..2 {
             if let Err(e) = self.poll_arm(i, now) {

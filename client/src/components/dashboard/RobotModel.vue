@@ -20,7 +20,7 @@ const status = computed(() => {
   <div class="model-box">
     <div class="dv-section-title">
       <span>整机姿态</span>
-      <span class="status" title="无反馈的关节显示装配零位">{{ status }}</span>
+      <span class="status" title="反馈中断的关节保留最后姿态，首次反馈前显示装配零位">{{ status }}</span>
     </div>
     <dv-loading v-if="pending || !Object.keys(pose).length" class="loading">加载中…</dv-loading>
     <PoseView v-else show-frame-switch :pose="pose" :eyes="devices?.eyes" />

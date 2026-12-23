@@ -30,6 +30,8 @@
 | --- | --- | --- |
 | `rpc.v1` | `ordered=true`，可靠 | 离散操作、续租和喊话 |
 | `drive.v1` | `ordered=false, maxRetransmits=0` | 只有 APP 发实时底盘目标 |
+| `arm.v1` | `ordered=false, maxRetransmits=0` | 关节目标流，与底盘独立计序 |
+| `ssh.v1` | 有序可靠，按需创建 | 二进制，单次连接到车端 127.0.0.1:22 |
 | `state.v1` | `ordered=false, maxRetransmits=0` | 只有车端发状态快照 |
 | `stop.v1` | `ordered=true`，可靠 | 独立急停请求和应答 |
 
@@ -42,13 +44,17 @@ APP 音轨在全双工模式下使用 **`sendrecv`**（SDP 须包含 Opus）；�
 | `method` | 主要 `params` | 结果 |
 | --- | --- | --- |
 | `get_state` / `get_config` / `list_actions` | `{}` | `RobotState` / `ConfigSnapshot` / `ActionList` |
+| `get_ai` / `set_ai` | `{}` / `{epoch,settings:{url,model,prompt,tts,key?,clear_key?}}` | 车端设置，返回 has_key，不回传密钥 |
+| `nav_query` | `{op:"login",username,password}`、`{op:"maps"}`、`{op:"image"或"points",map}`、`{op:"live_image"}` | 登录、地图列表、图像、点位或实时建图 PNG |
+| `nav_task` | `{epoch,op,map?,id?,x?,y?,angle?,road?}` | switch / init / point / goal / trail / route / pause / resume / stop |
+| `nav_task` | `{epoch,op:"map_start",map,bag?}`、`{epoch,op:"map_save",remark?}` 或 `{epoch,op:"map_discard"}` | 异步启动、保存或放弃建图 |
 | `list_sounds` | `{}` | 车端预制语音文件名列表 `{"names":[…]}` |
 | `sound_file` | op 为 upload、read、rename、delete，name 不含 .wav | 需控制权，单块最多 32 KiB，上传使用固定 upload_id、字节 offset、Base64 data 和 last |
 | `speaker` | `{"sound":"问候"}` 播放音库中的 WAV，`{"volume":65}` 调车端扬声器音量 | 返回 AudioStatus。音量为 0～100，作用于当前和后续的音频；robotd 重启时恢复为 100 |
 | `acquire` | 可选 `ttl_ms`（默认 5000，范围 200..=15000）、可选 `clear_latch` | `epoch`、`ttl_ms` |
 | `renew` | `epoch` | 同接管结果，建议每 1000~1500 ms 显式发送 |
 | `release` | `epoch` | 释放控制权，底盘驻车，颈部保持 |
-| `targets` | `epoch`、`targets` | 颈部、手臂、单舵机、眼屏或眨眼目标 |
+| `targets` | `epoch`、`targets` | 颈部、腰部、手臂、单舵机、眼屏或眨眼目标 |
 | `run_action` / `cancel_action` | `epoch`，执行时另带 `name` | 接受执行或取消，完成情况看状态 |
 | `zero_neck` | `epoch`、`mask` | 设置颈部运行时零位 |
 | `update_config` / `update_eyes` | 对应的 `ConfigUpdate` / `EyesUpdate` | 变更后的配置和 revision |
@@ -131,3 +137,35 @@ robot-link --robot-id car-01 --signal wss://robot.example.com/robot/v1/signal \
 打开导航页时先发一次 `nav_query` 的 `login_default`，由 robot-link 读取 systemd 服务凭据 `navigation-password` 并以 admin 登录。部署时可在 robot-link.service 的 [Service] 中配置 `LoadCredential=navigation-password:/etc/robot-wan/navigation-password`，凭据文件仅允许 root 读取。未配置或登录失败时客户端显示手动登录。Linux 下底盘 HTTP 仅走 eth0。
 
 预制音频状态见 `audio.preset`。向 `speaker` 传入当前 `expected_stream` 和 `paused`、`seek_ms` 或 `stop`，避免旧面板操作影响新曲目。
+
+## 关节目标流
+
+动捕适配器把输入转换为按关节顺序排列的弧度值，调用 `useWanClient().sendArmFrame({ left_arm: [0, 0.2, 0.3, 0] })`。建议 20 Hz，每帧给出要控制的每条手臂的全部四轴。返回 true 仅表示已交给通道。报文示例：
+
+```json
+{"epoch":"当前租约 epoch","seq":12,"tick":20348,"left_arm":[0,0.2,0.3,0],"right_arm":[0,-0.1,0,0]}
+```
+
+`tick` 原样回显最近 `state.v1.arm_stream.tick` 的车端单调毫秒值。车端拒绝过期租约、乱序、重复和年龄超过 350 ms 的帧，只取最新目标，最快每 50 ms 下发一次。当前舵机按 60 ms 行程执行，断流不外推；释放租约和急停仍走 robotd 停止路径。状态中的 `arm_stream.dropped` 计拒收或执行失败，不计被新帧覆盖的中间样本，`error` 为最近一次执行错误。
+
+示教切换通过可靠的 `targets` RPC，参数为 `{epoch,teaching:{right_arm:false,free:true}}`。free=false 表示在当前读数恢复保持。不能附带 targets 或写入动作序列。`RobotState.teaching_mask` 的低两位分别对应左、右臂。采集仍用 `capture_preset`。
+
+腰部使用可靠的 `targets` RPC，参数为 `{epoch,targets:{waist:{yaw_rad,duration_ms}}}`，角度为相对标定零位的弧度。预设动作时间为 1～9999 ms，手动控制省略时间或填 0 时直接设目标。采集页要求先驻车，导航和卸力示教期间禁止手动下发。状态读取 `devices.waist.joint_position_rad`，采集时在 `capture_preset` 中指定 `waist:true`。不含腰部的预设不会改变该轴目标。
+
+自研无刷臂沿用关节空间接口，后续在 robotd 的臂驱动中接入 H7。插值、位置闭环和失联保持由下位机按本地周期执行，公网帧不作为控制时钟。
+
+## 导航
+
+`state.v1.nav` 中 `work` 是底盘工作状态，`pose` 是栅格坐标和顺时针角度，过期分别置空。地图 PNG 用同一请求 ID 的 `{type:"map_chunk",id,data}` 依次传送 base64，最终 `reply.result.length` 为总字符数。选点 `goal` 和初始化定位 `init` 传地图名、像素栅格 x/y 与航向角；已存点 `point` 传点 ID。road=true 沿路网。任务期间暂停手动驾驶，收到停止应答后恢复。`trail` 传当前地图名，沿建图路径循线一次。
+
+建图操作立即返回 `{pending:op}`。请求执行中 `nav.mapping.pending` 为操作名，驾驶和其他建图操作暂停，续租照常处理。底盘应答或超时后该字段清空，`nav.mapping.message` 给出结果，待下一帧 `work` 确认是否正在建图（`robotStatus == 2` 或 `robotMapStatus == 2`）。建图中允许手动驾驶。`live_image` 取最近 3 秒内的实时 PNG，沿用地图分片协议，无新鲜图像时返回 null。
+
+### 地图作业与维护
+
+`nav.tools=true` 表示车端支持以下扩展。读取用 `nav_query`，写入用带控制权 `epoch` 的 `nav_task`，地图名使用 `map`。写入前结束导航、动作和示教。更新和删除前车端核对记录 ID 所属地图。
+
+- 读取 `points / routes / roads / walls`。新增或更新用 `point_save / route_save / road_save`，更新传 `id`。点位传 `pointName,pointSn,x,y,angle,type,remark`，路径传 `pathName,pathSn,points,remark`（points 为点位编号数组），路网传 `graph,remark`（graph 为有向邻接对象，车端转换为字符串）。删除用 `point_delete / route_delete / road_delete` 和 `id`。以 `route` 加 `id` 下发一次路径巡航。
+- `wall_add / wall_update` 传 `points:[[x,y],…],closed,remark`，围栏首尾由车端闭合。更新或 `wall_delete` 传 `id`。`erase` 传多边形 `points`。
+- `laser` 按需读取 `front/back/camera`，返回栅格点数组，超过 3 秒无数据置空。`clear_cost` 要求当前地图、驻车及静止反馈。
+- `export` 返回原始文件的 base64 分片。沿用 `map_chunk`，最终结果带 `format:"archive",name,length`；点云、虚拟墙、路径和路网以 `format:"json"` 传分片 JSON，长度按 JS 字符串计。原有 PNG 协议不变。
+- `upload` 以 `id,offset,chunk` 在会话中顺序暂存文件，每片最多 36000 原始字节，chunk 为 base64，返回已收字节数。上限 32 MiB。`nav_task` 的 `import` 传同一 `id`、文件名 `name` 和总字节数 `size`，车端使用 multipart 字段 `file` 导入。与建图一样，等待 `nav.mapping.operation` 对应的 `pending` 清空，检查 `success` 和 `message`。

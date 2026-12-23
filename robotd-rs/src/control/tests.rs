@@ -16,6 +16,9 @@ impl Devices for FaultyDevices {
         }
         Ok(())
     }
+    fn teach(&mut self, _: usize, _: bool) -> Result<()> {
+        Ok(())
+    }
     fn configure_eyes(&mut self, _: &Value, _: bool) -> Result<()> {
         Ok(())
     }
@@ -128,6 +131,7 @@ async fn clear_latch_recovers_after_io_fault() {
 
     let err = expect_err(e.process(Op::Targets(pb::TargetRequest {
         token: lease.token,
+        teaching: None,
         targets: Some(pb::Targets {
             neck: Some(pb::NeckTarget {
                 yaw_rad: Some(0.1),
@@ -394,4 +398,82 @@ async fn hub_snapshot_includes_simulated_network_status() {
     assert_eq!(net.rssi_dbm, Some(-55));
     assert!(net.updated_at_ms > 0);
     hub.shutdown().await;
+}
+
+#[tokio::test]
+async fn teaching_blocks_motion_until_explicit_hold() {
+    let mut e = new_test_engine();
+    e.cfg.left_arm.enabled = true;
+    let Reply::Lease(lease) = e.process(Op::Acquire(pb::AcquireRequest {
+        owner: "示教测试".into(), ttl_ms: 3000, clear_latch: false,
+    })).unwrap() else { panic!("缺少租约") };
+    let teach = |free| Op::Targets(pb::TargetRequest {
+        token: lease.token.clone(), targets: None,
+        teaching: Some(pb::ArmTeaching { right_arm: false, free }),
+    });
+    let motion = || Op::Targets(pb::TargetRequest {
+        token: lease.token.clone(), teaching: None,
+        targets: Some(pb::Targets {
+            left_arm: Some(pb::ArmTarget { joint_rad: vec![0.0; 4], duration_ms: 60 }),
+            ..Default::default()
+        }),
+    });
+    e.process(teach(true)).unwrap();
+    assert_eq!(e.teaching_mask, 1);
+    assert_eq!(expect_err(e.process(motion())).code(), tonic::Code::FailedPrecondition);
+    e.process(teach(false)).unwrap();
+    e.process(motion()).unwrap();
+}
+
+#[tokio::test]
+async fn waist_capture_and_sequence_use_position_and_step_time() {
+    let mut e = new_test_engine();
+    let mut cfg = e.cfg.value();
+    let mut req = pb::TargetRequest {
+        targets: Some(pb::Targets {
+            waist: Some(pb::WaistTarget { yaw_rad: 0.25, duration_ms: 100 }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    // 实车从独立标定文件恢复中心，不要求配置库有腰部条目。
+    assert!(validation::targets(req.targets.as_ref().unwrap(), &e.cfg).is_ok());
+
+    let mit = serde_json::json!({"pmax":12.5, "vmax":10, "tmax":28});
+    cfg["neck"]["pitch_mit"] = mit.clone();
+    cfg["neck"]["pitch"]["tuning"]["max_velocity"] = 1.into();
+    cfg["waist"] = serde_json::json!({"axis":cfg["neck"]["pitch"], "mit":mit});
+    e.cfg = Config::parse(cfg).unwrap();
+    e.reconnect();
+    let Reply::Lease(l) = e.process(Op::Acquire(pb::AcquireRequest {
+        owner: "腰部测试".into(), ttl_ms: 3000, clear_latch: false,
+    })).unwrap() else { panic!("缺少控制租约") };
+    req.token = l.token.clone();
+    e.teaching_mask = 1;
+    assert_eq!(expect_err(e.process(Op::Targets(req.clone()))).code(), tonic::Code::FailedPrecondition);
+    e.teaching_mask = 0;
+    e.process(Op::Targets(req.clone())).unwrap();
+    let capture = pb::PresetCapture {
+        name: "转身".into(), waist: true, move_ms: 400, ..Default::default()
+    };
+    let stale = serde_json::json!({"waist":{"joint_position_rad":0.25,"feedback_time":8,
+        "feedback_age_ms":101,"fault":"无"}});
+    assert!(crate::actions::capture(&capture, &stale, 8.1).is_err());
+    e.process(Op::Capture(capture)).unwrap();
+    req.targets.as_mut().unwrap().waist.as_mut().unwrap().yaw_rad = 0.0;
+    e.process(Op::Targets(req.clone())).unwrap();
+    req.targets.as_mut().unwrap().waist.as_mut().unwrap().yaw_rad = 1.7;
+    assert!(e.process(Op::Targets(req)).is_err());
+
+    let action = serde_json::from_value(serde_json::json!({
+        "name":"迎宾","sequence":{"steps":[{"preset":"转身","move_ms":800}]}
+    })).unwrap();
+    e.put_action(action, 0).unwrap();
+    e.process(Op::Run(pb::RunRequest {token:l.token, name:"迎宾".into()})).unwrap();
+    e.tick();
+    let state = e.devices.as_ref().unwrap().snapshot();
+    assert_eq!(state["waist"]["joint_position_rad"], 0.25);
+    let last = state["events"].as_array().unwrap().last().unwrap();
+    let targets: pb::Targets = serde_json::from_value(last["value"].clone()).unwrap();
+    assert_eq!(targets.waist.unwrap().duration_ms, 800);
 }

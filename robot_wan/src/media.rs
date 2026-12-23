@@ -98,10 +98,17 @@ async fn capture(
         command.arg("-re");
     }
     // 实车摄像头倒装；测试图保持原方向。
-    let mut filter = format!("scale={}", settings.size.replace('x', ":"));
+    let mut filter = format!("fps={},scale={}", settings.fps, settings.size.replace('x', ":"));
     if format == "v4l2" {
         filter.push_str(",hflip,vflip");
     }
+    // 限制关键帧突发，避免蜂窝上行排队；编码前先丢弃不需要的采集帧。
+    let (rate, buffer) = match settings.size.as_str() {
+        "1920x1080" => ("2400k", "480k"),
+        "1280x720" => ("1200k", "240k"),
+        "800x600" => ("720k", "144k"),
+        _ => ("480k", "96k"),
+    };
     let mut child = command
         .args([
             "-i",
@@ -109,8 +116,6 @@ async fn capture(
             "-an",
             "-vf",
             &filter,
-            "-r",
-            &settings.fps.to_string(),
             "-c:v",
             "libvpx",
             "-deadline",
@@ -121,8 +126,11 @@ async fn capture(
             "0",
             "-g",
             &settings.fps.to_string(),
-            "-b:v",
-            match settings.size.as_str() { "1920x1080" => "3500k", "1280x720" => "2000k", _ => "900k" },
+            "-b:v", rate,
+            "-minrate", rate,
+            "-maxrate", rate,
+            "-bufsize", buffer,
+            "-flush_packets", "1",
             "-pix_fmt",
             "yuv420p",
             "-f",

@@ -4,6 +4,7 @@ import {
   Activity,
   AudioLines,
   Navigation,
+  MessagesSquare,
   ArrowLeft,
   Camera,
   Eye,
@@ -16,6 +17,7 @@ import {
   Sliders,
   Unlock,
 } from 'lucide-vue-next'
+import AiSettings from '@/components/config/AiSettings.vue'
 import ConnectionConfig from '@/components/config/ConnectionConfig.vue'
 import NavigationPanel from '@/components/config/NavigationPanel.vue'
 import AudioManager from '@/components/config/AudioManager.vue'
@@ -25,19 +27,24 @@ import HeadEyesPanel from '@/components/config/HeadEyesPanel.vue'
 import PresetManager from '@/components/config/PresetManager.vue'
 import SequenceEditor from '@/components/config/SequenceEditor.vue'
 import ServoDebugPanel from '@/components/config/ServoDebugPanel.vue'
-import { useWanClient } from '@/lib/wan-client'
+import { demoEnabled, useWanClient } from '@/lib/wan-client'
+import type { ConfigShortcut } from '@/lib/types'
 
 const emit = defineEmits<{ back: [] }>()
 const wan = useWanClient()
+const hasDemo = !!demoEnabled
 
-type SectionId = 'connection' | 'navigation' | 'audio' | 'presets' | 'sequences' | 'servo' | 'head' | 'gamepad' | 'diagnostics'
-const section = ref<SectionId>(wan.mapping.value || wan.snapshot.value?.nav?.active ? 'navigation' : 'connection')
+type SectionId = ConfigShortcut | 'audio' | 'ai' | 'connection' | 'servo' | 'gamepad' | 'diagnostics'
+const section = ref<SectionId>(wan.demo.value || wan.state.value?.teaching_mask ? 'presets' : wan.mapping.value || wan.snapshot.value?.nav?.active ? 'navigation' : 'connection')
+
+defineExpose({ openSection(id: ConfigShortcut) { section.value = id } })
 
 const navItems: { id: SectionId, label: string, icon: any }[] = [
   { id: 'connection', label: '连接与系统设置', icon: PlugZap },
   { id: 'navigation', label: '建图与导航', icon: Navigation },
   { id: 'audio', label: '音频管理', icon: AudioLines },
-  { id: 'presets', label: '动作预设管理', icon: Camera },
+  { id: 'ai', label: 'AI 语音设置', icon: MessagesSquare },
+  { id: 'presets', label: '动作预设与示教', icon: Camera },
   { id: 'sequences', label: '序列与补插曲线', icon: GitBranch },
   { id: 'servo', label: '手动舵机与标定', icon: Sliders },
   { id: 'head', label: '头部与眼屏调试', icon: Eye },
@@ -54,10 +61,16 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
         <ArrowLeft :size="15" /> 返回遥操作大屏
       </button>
 
-      <div class="header-title">机器人系统配置与动作曲线编排后台</div>
+      <div class="header-title">
+        <button v-if="wan.state.value?.teaching_mask" class="dv-btn dv-btn-warn" @click="section = 'presets'">示教中 · 恢复保持</button>
+        <button v-else-if="wan.mapping.value" class="dv-btn dv-btn-warn" @click="section = 'navigation'">建图控制</button>
+        <button v-else-if="wan.snapshot.value?.nav?.active" class="dv-btn dv-btn-warn" @click="section = 'navigation'">导航控制中</button>
+        <span v-else>机器人系统配置与动作编排</span>
+      </div>
 
       <div class="header-right">
-        <span class="dv-pill mono" :class="wan.online.value ? 'ok' : 'warn'">
+        <span v-if="hasDemo && wan.demo.value" class="dv-pill warn">离线演示 · 仅本次有效</span>
+        <span v-else class="dv-pill mono" :class="wan.online.value ? 'ok' : 'warn'">
           {{ wan.online.value ? 'WebRTC 在线' : wan.statusMessage.value }}
         </span>
         <button
@@ -92,6 +105,8 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
               v-for="item in navItems"
               :key="item.id"
               class="dv-btn nav-item"
+              :disabled="(item.id === 'servo' && !!wan.state.value?.teaching_mask) ||
+                (wan.demo.value && (item.id === 'connection' || item.id === 'gamepad'))"
               :class="{ active: section === item.id }"
               @click="section = item.id"
             >
@@ -108,6 +123,7 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
             <ConnectionConfig v-if="section === 'connection'" />
             <NavigationPanel v-else-if="section === 'navigation'" />
             <AudioManager v-else-if="section === 'audio'" />
+            <AiSettings v-else-if="section === 'ai'" />
             <PresetManager v-else-if="section === 'presets'" />
             <SequenceEditor v-else-if="section === 'sequences'" />
             <ServoDebugPanel v-else-if="section === 'servo'" />
@@ -122,6 +138,7 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
 </template>
 
 <style scoped>
+.nav-item:disabled { filter: grayscale(1); }
 .console-root {
   display: flex;
   flex-direction: column;
@@ -171,6 +188,7 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
 }
 
 .nav-inner {
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;

@@ -1,4 +1,4 @@
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { useWanClient } from './wan-client'
 
 import { indices } from './joints'
@@ -15,6 +15,9 @@ export function usePoseFeedback() {
     return ''
   })
   const devices = computed(() => pending.value ? undefined : wan.state.value?.devices)
+  // 仅过滤预览，示教采集、标定和控制始终使用车端原始反馈。
+  const samples = new Map<string, { angle: number, time: number, candidate?: number }>()
+  watch([pending, wan.configRevision], () => samples.clear())
 
   const pose = computed(() => {
     const d = devices.value
@@ -33,7 +36,23 @@ export function usePoseFeedback() {
     for (const side of ['left_arm', 'right_arm']) {
       for (const i of indices) {
         const j = d[side]?.[i]
-        if (Number.isFinite(j?.position_rad) && !j.error) angles[side + i] = j.position_rad
+        if (!Number.isFinite(j?.position_rad) || j.error) continue
+        const key = side + i
+        const prev = samples.get(key)
+        const angle = j.position_rad
+        if (!prev || wan.demo.value || wan.state.value?.action || !Number.isFinite(j.feedback_time)) {
+          samples.set(key, { angle, time: j.feedback_time })
+        } else if (prev.time !== j.feedback_time) {
+          // 静止时偶发约 80 PWM 的坏点；大跳变需下一次独立回包确认方向。
+          const delta = angle - prev.angle
+          if (Math.abs(delta) < 0.12 || (prev.candidate != null && (prev.candidate - prev.angle) * delta > 0)) {
+            samples.set(key, { angle, time: j.feedback_time })
+          } else {
+            prev.candidate = angle
+            prev.time = j.feedback_time
+          }
+        }
+        angles[key] = samples.get(key)!.angle
       }
     }
     // 0x271 顺序为右前、右后、左后、左前，直接用各轮反馈，避免不同驾驶模式的总转角符号差异。
