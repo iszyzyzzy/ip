@@ -69,11 +69,12 @@ pub async fn camera(
     format: &str,
     source: &str,
     settings: CaptureSettings,
-    frames: watch::Sender<Bytes>,
+    wired: bool,
+    frames: watch::Sender<Arc<Sample>>,
     status: watch::Sender<&'static str>,
 ) {
     loop {
-        if let Err(error) = capture(ffmpeg, format, source, &settings, &frames, &status).await
+        if let Err(error) = capture(ffmpeg, format, source, &settings, wired, &frames, &status).await
             && status.send_replace("offline") != "offline"
         {
             eprintln!("摄像头采集失败：{error}");
@@ -87,7 +88,8 @@ async fn capture(
     format: &str,
     source: &str,
     settings: &CaptureSettings,
-    frames: &watch::Sender<Bytes>,
+    wired: bool,
+    frames: &watch::Sender<Arc<Sample>>,
     status: &watch::Sender<&str>,
 ) -> Result<()> {
     let mut command = Command::new(ffmpeg);
@@ -99,18 +101,23 @@ async fn capture(
         command.arg("-re");
     }
     // fps 滤镜会等下一帧再决定取舍。相机低照度下未必跑满 30 Hz，每个时间窗取首帧。
-    let filter = if format == "v4l2" {
+    let filter = if wired {
+        "hflip,vflip".to_owned()
+    } else if format == "v4l2" {
         format!("select='isnan(prev_selected_t)+gt(floor((t-start_t)*{0}+0.5),floor((prev_selected_t-start_t)*{0}+0.5))',hflip,vflip", settings.fps)
     } else {
         format!("fps={},scale={}", settings.fps, settings.size.replace('x', ":"))
     };
     // 限制关键帧突发，避免蜂窝上行排队；编码前先丢弃不需要的采集帧。
     let (rate, buffer) = match settings.size.as_str() {
+        "1280x720" if wired => ("2400k", "480k"),
         "1920x1080" => ("2400k", "480k"),
         "1280x720" => ("1200k", "240k"),
         "800x600" => ("720k", "144k"),
         _ => ("480k", "96k"),
     };
+    // 维护口保留相机原始时间间隔，弱光降帧时不能按恒定 30 Hz 推进播放时钟。
+    let time_base = if wired { "1:1000".to_string() } else { format!("1:{}", settings.fps) };
     let mut child = command
         .args([
             "-i",
@@ -119,8 +126,7 @@ async fn capture(
             "-vf",
             &filter,
             "-fps_mode", "passthrough",
-            // select 保留采集时基，编码器需按输出帧率分配每帧码量。
-            "-enc_time_base", &format!("1:{}", settings.fps),
+            "-enc_time_base", &time_base,
             "-c:v",
             "libvpx",
             "-threads", "3",
@@ -153,6 +159,7 @@ async fn capture(
         &header[..4] == b"DKIF" && &header[8..12] == b"VP80",
         "FFmpeg 未输出 VP8"
     );
+    let mut last_pts = None;
     loop {
         let frame = async {
             let mut header = [0; 12];
@@ -161,24 +168,28 @@ async fn capture(
             ensure!((1..=1_048_576).contains(&size), "IVF 帧长度无效");
             let mut payload = vec![0; size];
             stdout.read_exact(&mut payload).await?;
-            Ok::<_, anyhow::Error>(Bytes::from(payload))
+            let pts = u64::from_le_bytes(header[4..12].try_into().unwrap());
+            let duration = match last_pts.replace(pts) {
+                Some(prev) if wired && pts > prev => Duration::from_millis(pts - prev),
+                _ => Duration::from_secs_f64(1.0 / settings.fps as f64),
+            };
+            Ok::<_, anyhow::Error>(Arc::new(Sample {
+                data: Bytes::from(payload),
+                duration,
+                ..Default::default()
+            }))
         };
         frames.send_replace(tokio::time::timeout(Duration::from_secs(5), frame).await??);
         status.send_replace("live");
     }
 }
 
-pub async fn send_video(track: Arc<TrackLocalStaticSample>, mut frames: watch::Receiver<Bytes>, fps: u32) {
+pub async fn send_video(track: Arc<TrackLocalStaticSample>, mut frames: watch::Receiver<Arc<Sample>>) {
     // 仅在对端协商了该扩展时发送。即时显示优先于等待后续帧平滑播放。
     let delays = [webrtc::rtp::extension::HeaderExtension::PlayoutDelay(Default::default())];
     // FFmpeg 周期性生成关键帧，丢帧后接收端可从下一关键帧恢复。
     while frames.changed().await.is_ok() {
-        let data = frames.borrow_and_update().clone();
-        let sample = Sample {
-            data,
-            duration: Duration::from_secs_f64(1.0 / fps as f64),
-            ..Default::default()
-        };
+        let sample = frames.borrow_and_update().clone();
         if track.write_sample_with_extensions(&sample, &delays).await.is_err() {
             return;
         }

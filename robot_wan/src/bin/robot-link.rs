@@ -8,7 +8,6 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use bytes::Bytes;
 use clap::Parser;
 use futures_util::{SinkExt, StreamExt};
 use robot_wan::{
@@ -73,7 +72,7 @@ type ChannelRequest = (Arc<RTCDataChannel>, Value, u64);
 
 struct Session {
     sid: String,
-    pc: RTCPeerConnection,
+    pc: Arc<RTCPeerConnection>,
     control: Arc<Control>,
     talk: Arc<AsyncMutex<Talk>>,
     tasks: Vec<JoinHandle<()>>,
@@ -194,6 +193,23 @@ async fn push_state(
     }
 }
 
+async fn maintenance_link(pc: &RTCPeerConnection) -> bool {
+    use webrtc::stats::StatsReportType::{CandidatePair, LocalCandidate};
+    let stats = pc.get_stats().await.reports;
+    let mut wired = false;
+    // 多个候选对同时获提名时，不把维护口的码率带到蜂窝网络。
+    for entry in stats.values() {
+        let CandidatePair(pair) = entry else { continue };
+        if !pair.nominated { continue; }
+        // 维护口为独立 /30，浏览器可能用 mDNS 隐藏电脑端地址。
+        match stats.get(&pair.local_candidate_id) {
+            Some(LocalCandidate(local)) if local.ip == "192.168.77.1" => wired = true,
+            _ => return false,
+        }
+    }
+    wired
+}
+
 impl Session {
     async fn new(
         sid: String,
@@ -262,12 +278,12 @@ impl Session {
                 }
             })
             .collect();
-        let pc = api
+        let pc = Arc::new(api
             .new_peer_connection(RTCConfiguration {
                 ice_servers,
                 ..Default::default()
             })
-            .await?;
+            .await?);
         let capture = media::CaptureSettings::load()?;
         let control = Control::new(robot);
         let drive_rx = control.drive.subscribe();
@@ -405,8 +421,12 @@ impl Session {
             tasks.push(tokio::spawn(async move {
                 while sender.read_rtcp().await.is_ok() {}
             }));
-            let fps = capture.fps;
-            let (frames, rx) = watch::channel(Bytes::new());
+            let (changed, mut path) = watch::channel(());
+            pc.dtls_transport().ice_transport().on_selected_candidate_pair_change(Box::new(move |_| {
+                changed.send_replace(());
+                Box::pin(async {})
+            }));
+            let video_pc = pc.clone();
             let source = source.clone();
             let args = args.clone();
             tasks.push(tokio::spawn(async move {
@@ -415,18 +435,35 @@ impl Session {
                 {
                     return;
                 }
-                video_state.send_replace("starting");
-                media::camera(
-                    &args.ffmpeg,
-                    &args.camera_format,
-                    &source,
-                    capture,
-                    frames,
-                    video_state,
-                )
-                .await;
+                let auto = args.camera_format == "v4l2" && capture.size == "1280x720" && capture.fps == 15;
+                path.borrow_and_update();
+                let mut wired = auto && maintenance_link(&video_pc).await;
+                loop {
+                    let mut settings = capture.clone();
+                    if wired { settings.fps = 30; }
+                    eprintln!("图传：{}，{} FPS，维护口加速={wired}", settings.size, settings.fps);
+                    video_state.send_replace("starting");
+                    let (frames, rx) = watch::channel(Default::default());
+                    let camera = media::camera(&args.ffmpeg, &args.camera_format, &source,
+                        settings, wired, frames, video_state.clone());
+                    let send = media::send_video(track.clone(), rx);
+                    tokio::pin!(camera, send);
+                    loop {
+                        tokio::select! {
+                            _ = &mut camera => return,
+                            _ = &mut send => return,
+                            result = path.changed(), if auto => {
+                                if result.is_err() { return; }
+                                let next = maintenance_link(&video_pc).await;
+                                if wired != next {
+                                    wired = next;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
             }));
-            tasks.push(tokio::spawn(media::send_video(track.clone(), rx, fps)));
         }
         let close_sid = sid.clone();
         let close_tx = ended.clone();
