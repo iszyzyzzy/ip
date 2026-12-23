@@ -28,7 +28,7 @@ DM4340P 在达妙调试软件中设 MIT 模式、motor ID=0x02、master ID=0x12�
 
 ## 机械限位校准
 
-H7 v1.3.0 在板上完成堵转检测。先停止占用 H7 串口的 robotd，再逐轴调用：
+头腰共用 CAN2 时先用 info 确认 H7 为 v1.3.5，旧固件会将俯仰指令发给腰部。H7 在板上完成堵转检测。先停止占用 H7 串口的 robotd，再逐轴调用：
 
 ```sh
 python3 tools/dm_can.py --port /dev/ttyACM0 motor-home --axis yaw
@@ -41,7 +41,7 @@ python3 tools/dm_can.py --port /dev/ttyACM0 motor-home --axis pitch
 
 车端将两轴的 `encoder_range` 保存在 `/etc/robotd/head-encoders.json`。在 robotd 的 systemd 服务中设置 `Environment=ROBOTD_HEAD_ENCODERS=/etc/robotd/head-encoders.json`，由 robotd 独占 H7 串口。每次 USB 重连后，robotd 在停止状态重新配置 CAN，按已存端点恢复两轴机械中点，收到 H7 确认后才接受云台目标。即使某轴暂时没有反馈，底盘也可单独恢复。该步骤允许从机械端点启动，软件限位用来校验后续目标。
 
-H7 v1.2.0 可用主机侧工具低速测量：
+H7 v1.3.5 可用主机侧工具低速测量：
 
 ```sh
 python3 tools/calibrate_head.py --port /dev/ttyACM0 --axis yaw
