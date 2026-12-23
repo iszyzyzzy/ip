@@ -16,6 +16,9 @@ fn preset_step(preset: &pb::ActionPreset, move_ms: u32) -> Result<pb::Targets> {
     {
         arm.duration_ms = move_ms;
     }
+    if let Some(w) = &mut targets.waist {
+        w.duration_ms = move_ms;
+    }
     Ok(targets)
 }
 
@@ -158,6 +161,14 @@ pub fn capture(request: &pb::PresetCapture, state: &Value, now: f64) -> Result<p
     }
     if request.right_arm {
         targets.right_arm = Some(arm("right_arm", "右臂")?);
+    }
+    if request.waist {
+        let w = &state["waist"];
+        ensure!(fresh(w, now) && w["online"] == true, "腰部没有有效位置反馈");
+        targets.waist = Some(pb::WaistTarget {
+            yaw_rad: w["joint_position_rad"].as_f64().context("缺少腰部角度")?,
+            duration_ms: request.move_ms,
+        });
     }
     if request.neck {
         let joint = |key: &str| -> Result<f64> {

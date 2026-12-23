@@ -134,7 +134,11 @@ fn manual_servo_is_individual_and_uses_fast_position_command() {
 fn capture_uses_fresh_joint_angles_and_applies_step_duration() {
     let mut cfg = Config::defaults();
     cfg.left_arm.enabled = true;
-    let mut snapshot = json!({"left_arm": {}});
+    cfg.neck.enabled = true;
+    cfg.neck.channel = 2;
+    let mut snapshot = json!({"left_arm": {}, "waist": {
+        "online": true, "joint_position_rad": -0.25, "feedback_time": 10.0
+    }});
     for i in 0..4 {
         snapshot["left_arm"][i.to_string()] =
             json!({"position_rad": 0.1 * i as f64, "feedback_time": 10.0, "error": ""});
@@ -142,6 +146,7 @@ fn capture_uses_fresh_joint_angles_and_applies_step_duration() {
     let request = pb::PresetCapture {
         name: "抬手".into(),
         left_arm: true,
+        waist: true,
         move_ms: 500,
         ..Default::default()
     };
@@ -173,6 +178,11 @@ fn capture_uses_fresh_joint_angles_and_applies_step_duration() {
     };
     let plan = robotd::actions::compile(&sequence, &cfg, |_| Ok(preset.clone())).unwrap();
     assert_eq!(plan.duration_ms, 2750);
+    let waist = plan.steps[0].targets.as_ref().unwrap().waist.as_ref().unwrap();
+    assert_eq!((waist.yaw_rad, waist.duration_ms), (-0.25, 900));
+    let mut invalid = plan.steps[0].targets.clone().unwrap();
+    invalid.waist.as_mut().unwrap().yaw_rad = 1.58;
+    assert!(validation::targets(&invalid, &cfg).is_err());
     assert_eq!(plan.steps[1].at_ms, 2000);
     let arm = plan.steps[0]
         .targets

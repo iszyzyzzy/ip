@@ -218,6 +218,7 @@ struct ArmSegment {
     next_ms: u32,
     curve: ResolvedCurve,
     arms: [Option<(pb::ArmTarget, pb::ArmTarget)>; 2],
+    waist: Option<(f64, f64)>,
 }
 
 impl ArmSegment {
@@ -244,12 +245,21 @@ impl ArmSegment {
             track(&mut previous.left_arm, &targets.left_arm),
             track(&mut previous.right_arm, &targets.right_arm),
         ];
+        let waist = targets.waist.as_ref().and_then(|goal| {
+            let start = previous.waist.replace(goal.clone())?;
+            if curve == ResolvedCurve::ServoNative || start.yaw_rad == goal.yaw_rad || goal.duration_ms <= 40 {
+                return None;
+            }
+            duration = goal.duration_ms;
+            Some((start.yaw_rad, goal.yaw_rad))
+        });
         (duration > 0).then_some(Self {
             at_ms,
             duration,
             next_ms: 0,
             curve,
             arms,
+            waist,
         })
     }
 
@@ -257,6 +267,12 @@ impl ArmSegment {
         let end = elapsed.saturating_add(40).min(self.duration);
         let t = f64::from(end) / f64::from(self.duration);
         let weight = self.curve.weight(t);
+        if let Some((from, to)) = self.waist {
+            targets.waist = Some(pb::WaistTarget {
+                yaw_rad: if end == self.duration { to } else { from + (to - from) * weight },
+                duration_ms: end.saturating_sub(elapsed).max(1),
+            });
+        }
         for (pair, target) in self
             .arms
             .iter()

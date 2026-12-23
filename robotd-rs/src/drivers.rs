@@ -449,6 +449,7 @@ fn remote_takeover_needs_fresh_switch_and_system_to_return() {
 }
 
 pub struct Hardware {
+    waist: Option<crate::waist::Waist>,
     cfg: Config,
     board: Option<Bridge>,
     arms: [Option<Servo>; 2],
@@ -475,6 +476,7 @@ pub struct Hardware {
 impl Hardware {
     pub fn connect(cfg: Config, rt: tokio::runtime::Handle) -> Result<Self> {
         let mut h = Self {
+            waist: None,
             cfg,
             board: None,
             arms: [None, None],
@@ -565,6 +567,8 @@ impl Hardware {
         Ok(())
     }
     fn disconnect_board(&mut self, e: anyhow::Error) {
+        self.waist = None;
+        self.state["waist"] = json!({"online":false});
         self.board = None;
         self.channel_ready = [false; 2];
         self.neck_configured = false;
@@ -594,6 +598,12 @@ impl Hardware {
                 .and_then(|r| r)
             {
                 Ok((board, info)) => {
+                    if info[..3] >= [1, 3, 6][..] && self.cfg.neck.channel == 2 {
+                        match crate::waist::Waist::load() {
+                            Ok(w) => self.waist = Some(w),
+                            Err(e) => self.offline("waist", &e),
+                        }
+                    }
                     self.neck_supported = info[..3] >= [1, 1, 0][..];
                     self.board = Some(board);
                     self.online("h7");
@@ -638,6 +648,7 @@ impl Hardware {
         }
         self.offline(key, &e);
         if i == 1 && self.channel_ready[i] {
+            let _ = self.stop_waist();
             self.neck_configured = false;
         }
         self.channel_ready[i] = false;
@@ -791,6 +802,13 @@ impl Hardware {
         });
         ChassisOwner::can_return(&self.state["chassis"], fresh)
     }
+    fn stop_waist(&mut self) -> Result<()> {
+        self.state["waist"]["online"] = json!(false);
+        if let (Some(w), Some(b)) = (&mut self.waist, &mut self.board) {
+            w.stop(b)?;
+        }
+        Ok(())
+    }
     fn drive_chassis(&mut self, t: &pb::ChassisTarget) -> Result<()> {
         if self.chassis_owner == ChassisOwner::Remote
             || (self.chassis_owner == ChassisOwner::AwaitAcquire && t.mode != pb::ChassisMode::Park as i32)
@@ -803,6 +821,12 @@ impl Hardware {
             self.requested_mode = Some(t.mode);
             self.times.remove("mode");
         }
+        let ready = self.chassis_ready();
+        self.can(0x111, &if ready { chassis_payload(t) } else { [0; 8] })?;
+        self.state["chassis"]["ready"] = json!(ready);
+        Ok(())
+    }
+    fn chassis_ready(&self) -> bool {
         let sys = &self.state["chassis"]["system"];
         let mode = &self.state["chassis"]["mode"];
         let fresh = ["system", "mode"].iter().all(|k| {
@@ -810,15 +834,12 @@ impl Hardware {
                 t.elapsed() < Duration::from_millis(self.cfg.chassis.feedback_timeout_ms)
             })
         });
-        let ready = self.chassis_owner == ChassisOwner::Host && fresh
+        self.channel_ready[0] && self.chassis_owner == ChassisOwner::Host && fresh
             && sys["state"] == 0
             && sys["fault_bits"] == 0
             && sys["control_mode"] == 1
-            && mode["mode"] == t.mode
-            && mode["switching"] == false;
-        self.can(0x111, &if ready { chassis_payload(t) } else { [0; 8] })?;
-        self.state["chassis"]["ready"] = json!(ready);
-        Ok(())
+            && self.requested_mode.is_none_or(|m| mode["mode"] == m)
+            && mode["switching"] == false
     }
     fn neck_status(&mut self) -> Result<()> {
         let channel = self.cfg.neck.channel;
@@ -881,6 +902,9 @@ impl Devices for Hardware {
     fn apply(&mut self, t: &pb::Targets) -> Result<()> {
         if t.chassis.is_some() && !self.channel_ready[0] {
             return Err(self.unavailable("chassis"));
+        }
+        if t.waist.is_some() && (!self.channel_ready[1] || !self.waist.as_ref().is_some_and(|w| w.ready())) {
+            return Err(self.unavailable("waist"));
         }
         if let Some(n) = &t.neck {
             if !self.channel_ready[1] {
@@ -952,6 +976,9 @@ impl Devices for Hardware {
                 .into());
             }
         }
+        if let (Some(w), Some(target)) = (&mut self.waist, &t.waist) {
+            w.target(target);
+        }
         Ok(())
     }
     fn configure_eyes(&mut self, settings: &Value, connect_tracking: bool) -> Result<()> {
@@ -984,7 +1011,7 @@ impl Devices for Hardware {
             Ok(())
         };
         self.stop_arms();
-        parked
+        self.stop_waist().and(parked)
     }
     fn stop(&mut self) -> Result<()> {
         if self.channel_ready[0] {
@@ -1001,7 +1028,7 @@ impl Devices for Hardware {
             self.channel_failed(1, e);
         }
         self.stop_arms();
-        Ok(())
+        self.stop_waist()
     }
     fn stop_chassis(&mut self) -> Result<()> {
         if self.chassis_owner == ChassisOwner::Remote {
@@ -1054,6 +1081,11 @@ impl Devices for Hardware {
         if let Some(b) = &mut self.board {
             for _ in 0..256 {
                 let Some(p) = b.frames.pop_front() else { break };
+                if p.channel == 2 && p.flags == 0 && p.payload.starts_with(&0x11u32.to_le_bytes())
+                    && p.payload.len() == 17 && let Some(w) = &mut self.waist
+                {
+                    w.observe(&p.payload[9..], &mut self.state["waist"]);
+                }
                 if p.channel != self.cfg.chassis.channel || p.flags != 0 || p.payload.len() < 9 {
                     continue;
                 }
@@ -1089,6 +1121,15 @@ impl Devices for Hardware {
             ChassisOwner::Remote => "remote",
             ChassisOwner::AwaitAcquire => "await_acquire",
         });
+        self.state["chassis"]["ready"] = json!(self.chassis_ready());
+        if self.channel_ready[1] && let (Some(w), Some(b)) = (&mut self.waist, &mut self.board) {
+            if let Err(e) = w.poll(b) {
+                let _ = w.stop(b);
+                self.offline("waist", &e);
+                return Err(self.unavailable("waist"));
+            }
+            self.state["waist"]["online"] = json!(w.ready());
+        }
         if self.channel_ready[1] && now >= self.next_neck {
             if let Err(e) = self.neck_status() {
                 self.channel_failed(1, e);

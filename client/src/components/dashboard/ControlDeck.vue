@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import VoiceDialog from "./VoiceDialog.vue"
+import WaistControl from "./WaistControl.vue"
 import SpeakerPanel from "./SpeakerPanel.vue"
 import { computed } from 'vue'
 import {
@@ -195,6 +195,10 @@ function onStopClick() {
         </div> -->
 
         <!-- 4. 语音对讲与监听 -->
+        <div class="deck-group waist-group">
+          <div class="group-header"><span class="group-title">腰部</span><span class="group-header-line" /></div>
+          <WaistControl />
+        </div>
         <div class="deck-group voice-group">
           <div class="group-header">
             <span class="group-title">语音</span>
@@ -226,7 +230,6 @@ function onStopClick() {
           </div>
         </div>
 
-        <VoiceDialog />
         <SpeakerPanel class="deck-group sound-group" />
         <div class="corner-config">
           <button class="dv-btn dv-btn-sm config-btn" title="打开配置后台" @click="emit('openConfig')">
@@ -444,6 +447,7 @@ function onStopClick() {
   flex-shrink: 0;
 }
 
+.waist-group { flex: 0 1 164px; min-width: 130px; }
 .sound-group { flex: 0 1 230px; min-width: 158px; }
 
 .corner-config {

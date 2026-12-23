@@ -6,6 +6,22 @@ import { useWanClient } from '@/lib/wan-client'
 import SystemCapsuleChart from './sub/SystemCapsuleChart.vue'
 
 const wan = useWanClient()
+const chassisStatus = computed(() => {
+  const c = wan.state.value?.devices.chassis
+  const sys = c?.system
+  if (!c || c.online === false) return '离线'
+  const timeout = wan.config.value?.chassis?.feedback_timeout_ms ?? 300
+  if (!sys || c.feedback_age_ms?.system >= timeout) return '反馈超时'
+  if (sys.fault_bits & 0x80) return '底盘急停 0x80'
+  if (sys.fault_bits) return '故障 0x' + sys.fault_bits.toString(16)
+  if (c.owner === 'remote') return '原遥控接管'
+  if (c.owner === 'await_acquire') return '需重新接管'
+  if (sys.control_mode !== 1) return '非指令模式'
+  if (sys.state !== 0) return '异常 ' + sys.state
+  if (!c.mode || c.feedback_age_ms?.mode >= timeout) return '模式超时'
+  if (c.mode.switching || c.ready === false) return '等待模式确认'
+  return c.mode.mode === 3 ? '驻车就绪' : '就绪'
+})
 const now = ref(Date.now())
 let timer = 0
 
@@ -56,6 +72,11 @@ const rows = computed(() => {
 
   return [
     {
+      label: '底盘/丢帧',
+      value: `${chassisStatus.value} · 丢${snap?.dropped_drive ?? 0}`,
+      tone: d.chassis?.system?.fault_bits ? 'danger' : d.chassis?.ready === false ? 'warn' : 'normal',
+    },
+    {
       label: '网络链路',
       value: wan.online.value
         ? `${outlet} · ${stats.candidateType === 'relay' ? '中继' : stats.candidateType === 'direct' ? '直连' : '协商中'} · ${stats.rttMs != null ? stats.rttMs + ' ms' : '测速中'}`
@@ -81,11 +102,6 @@ const rows = computed(() => {
       label: '控制权/租约',
       value: s?.owner ? `${s.owner} (${s.lease_remaining_ms}ms)` : '空闲',
       tone: wan.controlling.value ? 'ok' : 'normal',
-    },
-    {
-      label: '底盘/丢帧',
-      value: `${d.chassis ? (d.chassis.ready ? '就绪' : '未就绪') : '—'} · 丢${snap?.dropped_drive ?? 0}`,
-      tone: d.chassis?.ready === false ? 'warn' : 'normal',
     },
   ]
   /*

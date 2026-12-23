@@ -6,6 +6,7 @@ import { useWanClient } from '@/lib/wan-client'
 
 import JoystickPad from '@/components/dashboard/sub/JoystickPad.vue'
 import ServoDebugPanel from './ServoDebugPanel.vue'
+import WaistControl from '@/components/dashboard/WaistControl.vue'
 import { useInputController } from '@/lib/input-controller'
 
 const input = useInputController()
@@ -16,10 +17,12 @@ const editing = ref<ActionRecord | null>(null)
 const name = ref('')
 const moveSeconds = ref(1.0)
 const expression = ref('')
-const include = ref({ left_arm: true, right_arm: true, neck: false })
+const include = ref({ left_arm: true, right_arm: true, neck: false, waist: false })
+const waistDeg = ref(0)
 
 const parts = [
   { id: 'head', label: '头部' },
+  { id: 'waist', label: '腰部' },
   { id: 'left_arm', label: '左臂' },
   { id: 'right_arm', label: '右臂' },
 ] as const
@@ -54,6 +57,7 @@ function resetNew() {
     left_arm: !!wan.config.value?.left_arm?.enabled,
     right_arm: !!wan.config.value?.right_arm?.enabled,
     neck: false,
+    waist: false,
   }
   msg.value = ''
 }
@@ -64,10 +68,12 @@ function selectPreset(record: ActionRecord) {
   const p = record.action.preset
   moveSeconds.value = (p?.move_ms ?? 1000) / 1000
   expression.value = p?.targets.eye_expression ?? ''
+  waistDeg.value = (p?.targets.waist?.yaw_rad ?? 0) * 180 / Math.PI
   include.value = {
     left_arm: !!p?.targets.left_arm,
     right_arm: !!p?.targets.right_arm,
     neck: !!p?.targets.neck,
+    waist: !!p?.targets.waist,
   }
   msg.value = ''
 }
@@ -101,8 +107,12 @@ async function save(capturePose: boolean) {
         left_arm: include.value.left_arm && !!wan.config.value?.left_arm?.enabled,
         right_arm: include.value.right_arm && !!wan.config.value?.right_arm?.enabled,
         neck: include.value.neck && !!wan.config.value?.neck?.enabled,
+        waist: include.value.waist,
       })
     } else {
+      if (include.value.waist && !(Math.abs(waistDeg.value) <= 90 && Number.isFinite(waistDeg.value))) {
+        throw new Error('腰部角度须在 −90° 到 90° 之间')
+      }
       saved = await wan.rpc('put_action', {
         expected_revision,
         action: {
@@ -111,6 +121,7 @@ async function save(capturePose: boolean) {
             move_ms,
             targets: {
               ...editing.value?.action.preset?.targets,
+              waist: include.value.waist ? { yaw_rad: waistDeg.value * Math.PI / 180, duration_ms: move_ms } : undefined,
               eye_expression,
             },
           },
@@ -218,8 +229,13 @@ async function remove() {
           <label v-if="wan.config.value?.neck?.enabled">
             <input v-model="include.neck" type="checkbox" /> 头部
           </label>
+          <label><input v-model="include.waist" type="checkbox" /> 腰部</label>
         </div>
       </div>
+      <label v-if="editing && include.waist" class="field">
+        预设腰角 (°)，采集时以实测为准
+        <input v-model.number="waistDeg" type="number" min="-90" max="90" step="0.1" class="dv-input" />
+      </label>
 
       <div class="two-col">
         <label class="field">
@@ -247,7 +263,7 @@ async function remove() {
           :disabled="!wan.online.value || busy"
           @click="save(false)"
         >
-          仅保存时间与表情
+          保存时间、腰角与表情
         </button>
       </div>
       <section class="pose-controls dv-card">
@@ -270,6 +286,7 @@ async function remove() {
             <button class="dv-btn dv-btn-sm" :disabled="!input.canCenterHead.value" @click="input.centerHead()">头部回中</button>
           </div>
         </div>
+        <WaistControl v-else-if="activePart === 'waist'" />
         <ServoDebugPanel v-else :arm="activePart" class="pose-arms" />
       </section>
     </div>

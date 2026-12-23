@@ -8,6 +8,7 @@ pub mod network;
 pub mod server;
 pub mod store;
 pub mod validation;
+mod waist;
 
 pub mod eyes {
     #[allow(clippy::all)]

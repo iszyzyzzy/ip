@@ -66,6 +66,11 @@ def main():
         elif args.capture.exists():
             raise FileExistsError("保留已有腰部零位，请另选文件名")
         board.request(0x16, 2, struct.pack("<Hf", reference["center"], reference["pmax"]))
+        if args.restore:
+            import os
+            verified = os.getenv("ROBOTD_WAIST_REFERENCE")
+            if verified:
+                Path(verified).write_text(json.dumps(reference), encoding="utf-8")
         if args.capture:
             with args.capture.open("x", encoding="utf-8") as out:
                 json.dump(reference, out)

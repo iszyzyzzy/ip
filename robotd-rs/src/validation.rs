@@ -8,6 +8,7 @@ pub fn targets(t: &pb::Targets, cfg: &Config) -> Result<()> {
     ensure!(
         t.chassis.is_some()
             || t.neck.is_some()
+            || t.waist.is_some()
             || t.left_arm.is_some()
             || t.right_arm.is_some()
             || t.eyes.is_some()
@@ -52,6 +53,11 @@ pub fn targets(t: &pb::Targets, cfg: &Config) -> Result<()> {
             "自旋/驻车不能指定速度和转角"
         );
         ensure!(c.mode != 3 || c.yaw_rate_rad_s == 0.0, "驻车模式不能运动");
+    }
+    if let Some(w) = &t.waist {
+        ensure!(cfg.neck.enabled && cfg.neck.channel == 2, "腰部需要启用 CAN2");
+        ensure!(w.yaw_rad.abs() <= std::f64::consts::FRAC_PI_2, "腰部超出 ±90°");
+        ensure!(w.duration_ms <= 9999, "腰部运动时间过长");
     }
     if let Some(n) = &t.neck {
         ensure!(cfg.neck.enabled, "颈部已禁用");

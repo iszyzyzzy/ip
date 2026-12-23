@@ -399,7 +399,7 @@ function runSeq(seqName: string) {
               <span class="dv-pill">预设</span>
               <select v-model="row.preset" class="dv-select step-select">
                 <option v-for="p in presets" :key="p.action.name" :value="p.action.name">
-                  {{ p.action.name }}
+                  {{ p.action.name }}{{ p.action.preset?.targets.waist ? ' · 腰 ' + Math.round((p.action.preset.targets.waist.yaw_rad ?? 0) * 180 / Math.PI) + '°' : '' }}
                 </option>
               </select>
               <label class="inline-num">
