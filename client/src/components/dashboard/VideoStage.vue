@@ -10,10 +10,30 @@ const videoEl = ref<HTMLVideoElement | null>(null)
 const audioEl = ref<HTMLAudioElement | null>(null)
 const coverMode = ref(false)
 
-watchEffect(() => {
-  if (videoEl.value) {
-    videoEl.value.srcObject = wan.remoteVideoStream.value
+watchEffect(cleanup => {
+  const el = videoEl.value
+  if (!el) return
+  el.srcObject = wan.remoteVideoStream.value
+  if (!el.srcObject || !el.requestVideoFrameCallback) return
+  // receiveTime 是最后一个分包的接收时刻，不能把这段耗时当作相机到屏幕的总延迟。
+  let sum = 0, count = 0, start = performance.now()
+  const measure: VideoFrameRequestCallback = (now, frame) => {
+    if (frame.receiveTime != null && frame.expectedDisplayTime >= frame.receiveTime) {
+      sum += frame.expectedDisplayTime - frame.receiveTime
+      count++
+    }
+    if (now - start >= 1000) {
+      wan.videoDisplayMs.value = count ? Math.round(sum / count) : null
+      sum = count = 0
+      start = now
+    }
+    handle = el.requestVideoFrameCallback(measure)
   }
+  let handle = el.requestVideoFrameCallback(measure)
+  cleanup(() => {
+    el.cancelVideoFrameCallback(handle)
+    wan.videoDisplayMs.value = null
+  })
 })
 
 watchEffect(() => {
@@ -69,13 +89,16 @@ const talkText = computed(() => {
           <dv-loading>{{ videoDisabled ? '车端未启用图传' : '正在等待图传信号…' }}</dv-loading>
         </div>
 
-        <!-- 左上角视频 HUD：平时仅展示分辨率+FPS，仅未启用图传时提示 VIDEO -->
         <div class="hud-top-left mono">
           <span v-if="videoDisabled" class="dv-pill warn">
             VIDEO: 未启用
           </span>
           <span class="dv-pill">
             {{ resolutionText }} · {{ wan.rtcStats.value.videoFps ?? 0 }} FPS
+          </span>
+          <span v-if="wan.videoDisplayMs.value != null && !wan.videoFrozen.value" class="dv-pill"
+            title="最近一秒，视频帧收齐到预计显示的平均耗时，不含采集与网络传输">
+            收齐至显示 {{ wan.videoDisplayMs.value }} ms
           </span>
         </div>
 

@@ -192,6 +192,7 @@ export interface ClientConfig {
 export interface RtcStatsSummary {
   rttMs: number | null
   candidateType: string
+  iceAddress: string
   videoFps: number | null
   videoWidth: number | null
   videoHeight: number | null

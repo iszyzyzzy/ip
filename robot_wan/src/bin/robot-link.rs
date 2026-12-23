@@ -230,6 +230,13 @@ impl Session {
             },
             RTPCodecType::Video,
         )?;
+        m.register_header_extension(
+            webrtc::rtp_transceiver::rtp_codec::RTCRtpHeaderExtensionCapability {
+                uri: "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay".into(),
+            },
+            RTPCodecType::Video,
+            None,
+        )?;
         let registry = register_default_interceptors(Registry::new(), &mut m)?;
         let api = APIBuilder::new()
             .with_media_engine(m)
@@ -382,7 +389,8 @@ impl Session {
                     ..Default::default()
                 },
                 "camera".into(),
-                "robot".into(),
+                // 遥控图传不应等待监听音轨的抖动缓冲。
+                "robot-video".into(),
             ));
             let transceiver = pc
                 .add_transceiver_from_track(

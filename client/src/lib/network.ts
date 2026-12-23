@@ -26,7 +26,7 @@ export function describeNetwork(net?: NetworkStatus | null) {
       tone: 'normal' as 'ok' | 'warn' | 'danger' | 'normal',
     }
   }
-  const kindLabel = networkKindLabel(net.kind)
+  const kindLabel = net.interface === 'usb0' ? '4G' : networkKindLabel(net.kind)
   const percent = typeof net.signal_percent === 'number'
     ? Math.max(0, Math.min(100, Math.round(net.signal_percent)))
     : null

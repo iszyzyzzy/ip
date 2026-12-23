@@ -93,15 +93,17 @@ async fn capture(
     let mut command = Command::new(ffmpeg);
     command.args(["-nostdin", "-loglevel", "error", "-f", format]);
     if format == "v4l2" {
-        command.args(["-input_format", "mjpeg", "-framerate", "30", "-video_size", &settings.size]);
+        command.args(["-input_format", "mjpeg", "-framerate", "30", "-video_size", &settings.size,
+            "-threads", "1", "-probesize", "32", "-analyzeduration", "1"]);
     } else {
         command.arg("-re");
     }
-    // 实车摄像头倒装；测试图保持原方向。
-    let mut filter = format!("fps={},scale={}", settings.fps, settings.size.replace('x', ":"));
-    if format == "v4l2" {
-        filter.push_str(",hflip,vflip");
-    }
+    // fps 滤镜会等下一帧再决定取舍。相机低照度下未必跑满 30 Hz，每个时间窗取首帧。
+    let filter = if format == "v4l2" {
+        format!("select='isnan(prev_selected_t)+gt(floor((t-start_t)*{0}+0.5),floor((prev_selected_t-start_t)*{0}+0.5))',hflip,vflip", settings.fps)
+    } else {
+        format!("fps={},scale={}", settings.fps, settings.size.replace('x', ":"))
+    };
     // 限制关键帧突发，避免蜂窝上行排队；编码前先丢弃不需要的采集帧。
     let (rate, buffer) = match settings.size.as_str() {
         "1920x1080" => ("2400k", "480k"),
@@ -116,8 +118,12 @@ async fn capture(
             "-an",
             "-vf",
             &filter,
+            "-fps_mode", "passthrough",
+            // select 保留采集时基，编码器需按输出帧率分配每帧码量。
+            "-enc_time_base", &format!("1:{}", settings.fps),
             "-c:v",
             "libvpx",
+            "-threads", "3",
             "-deadline",
             "realtime",
             "-cpu-used",
@@ -163,6 +169,8 @@ async fn capture(
 }
 
 pub async fn send_video(track: Arc<TrackLocalStaticSample>, mut frames: watch::Receiver<Bytes>, fps: u32) {
+    // 仅在对端协商了该扩展时发送。即时显示优先于等待后续帧平滑播放。
+    let delays = [webrtc::rtp::extension::HeaderExtension::PlayoutDelay(Default::default())];
     // FFmpeg 周期性生成关键帧，丢帧后接收端可从下一关键帧恢复。
     while frames.changed().await.is_ok() {
         let data = frames.borrow_and_update().clone();
@@ -171,7 +179,7 @@ pub async fn send_video(track: Arc<TrackLocalStaticSample>, mut frames: watch::R
             duration: Duration::from_secs_f64(1.0 / fps as f64),
             ..Default::default()
         };
-        if track.write_sample(&sample).await.is_err() {
+        if track.write_sample_with_extensions(&sample, &delays).await.is_err() {
             return;
         }
     }

@@ -75,7 +75,9 @@ const rows = computed(() => {
   const snap = wan.snapshot.value
   const stats = wan.rtcStats.value
   const net = describeNetwork(s?.network)
-  const outlet = s?.network?.interface === 'usb0' ? '4G' : [net.kindLabel, s?.network?.ssid].filter(Boolean).join(' ')
+  const outlet = stats.candidateType === 'direct' && stats.iceAddress === '192.168.77.1'
+    ? '维护网线'
+    : [net.kindLabel, s?.network?.ssid].filter(Boolean).join(' ')
 
   return [
     {

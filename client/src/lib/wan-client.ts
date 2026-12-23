@@ -55,6 +55,7 @@ const leaseBusy = ref(false)
 const talking = ref(false)
 const micAvailable = ref(false)
 const remoteVideoStream = shallowRef<MediaStream | null>(null)
+const videoDisplayMs = ref<number | null>(null)
 const remoteAudioStream = shallowRef<MediaStream | null>(null)
 const lastStateAt = ref(0)
 const stateExpired = ref(false)
@@ -70,6 +71,7 @@ const videoFrozen = ref(false)
 const rtcStats = ref<RtcStatsSummary>({
   rttMs: null,
   candidateType: '—',
+  iceAddress: '',
   videoFps: null,
   videoWidth: null,
   videoHeight: null,
@@ -277,6 +279,7 @@ function teardownRtc(reason = '已断开连接') {
   rtcStats.value = {
     rttMs: null,
     candidateType: '—',
+    iceAddress: '',
     videoFps: null,
     videoWidth: null,
     videoHeight: null,
@@ -337,17 +340,16 @@ function startStatsPolling(gen: number) {
       let videoHeight: number | null = null
       let bitrateKbps: number | null = null
       let videoBufferMs: number | null = null
-      let localCandId = '', remoteCandId = ''
+      let iceAddress = ''
+      let videoTransportId = ''
+      let selectedPairId = ''
 
       report.forEach((stat: any) => {
-        if (stat.type === 'candidate-pair' && stat.state === 'succeeded' && stat.nominated) {
-          if (typeof stat.currentRoundTripTime === 'number') {
-            rttMs = Math.round(stat.currentRoundTripTime * 1000)
-          }
-          localCandId = stat.localCandidateId || ''
-          remoteCandId = stat.remoteCandidateId || ''
+        if (stat.type === 'transport' && stat.selectedCandidatePairId) {
+          selectedPairId = stat.selectedCandidatePairId
         }
         if (stat.type === 'inbound-rtp' && stat.kind === 'video') {
+          videoTransportId = stat.transportId
           const delay = stat.jitterBufferDelay
           const frames = stat.jitterBufferEmittedCount
           if (Number.isFinite(delay) && Number.isFinite(frames)) {
@@ -376,12 +378,21 @@ function startStatsPolling(gen: number) {
         }
       })
 
-      if (localCandId) {
-        const cand = report.get(localCandId) as any
-        const remote = report.get(remoteCandId) as any
-        if (cand && remote) candidateType = [cand.candidateType, remote.candidateType].includes('relay') ? 'relay' : 'direct'
+      // 多网卡切换时可能同时存在多组 nominated，只有 transport 能确定实际路径。
+      const pair = report.get(videoTransportId ? report.get(videoTransportId)?.selectedCandidatePairId : selectedPairId)
+      if (pair) {
+        if (typeof pair.currentRoundTripTime === 'number') {
+          rttMs = Math.round(pair.currentRoundTripTime * 1000)
+        }
+        const local = report.get(pair.localCandidateId)
+        const remote = report.get(pair.remoteCandidateId)
+        if (local && remote) {
+          const relay = [local.candidateType, remote.candidateType].includes('relay')
+          candidateType = relay ? 'relay' : 'direct'
+          iceAddress = remote.address || remote.ip || ''
+        }
       }
-      rtcStats.value = { rttMs, candidateType, videoFps, videoWidth, videoHeight, bitrateKbps, videoBufferMs }
+      rtcStats.value = { rttMs, candidateType, iceAddress, videoFps, videoWidth, videoHeight, bitrateKbps, videoBufferMs }
       const snap = snapshot.value
       videoFrozen.value =
         snap?.video === 'live' &&
@@ -582,7 +593,8 @@ async function connect(retry = false) {
 
     peer.ontrack = event => {
       if (gen !== sessionGen) return
-      const stream = event.streams[0] ?? new MediaStream([event.track])
+      // 兼容车端共用 stream ID 的版本，两个播放器各自只消费一条轨道。
+      const stream = new MediaStream([event.track])
       if (event.track.kind === 'video') {
         if ('jitterBufferTarget' in event.receiver) event.receiver.jitterBufferTarget = 0
         remoteVideoStream.value = stream
@@ -880,6 +892,7 @@ export function useWanClient() {
     selectMicrophone,
     micAvailable: readonly(micAvailable),
     remoteVideoStream: readonly(remoteVideoStream),
+    videoDisplayMs,
     remoteAudioStream: readonly(remoteAudioStream),
     lastStateAt: readonly(lastStateAt),
     lastVideoFrameAt: readonly(lastVideoFrameAt),
