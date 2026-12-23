@@ -129,6 +129,22 @@ function importFile() {
   })
 }
 
+const tryingDefault = ref(false)
+watch(() => wan.online.value && !!nav.value && !wan.demo.value, async (ready, _, invalidate) => {
+  if (!ready || nav.value?.connected) return
+  let current = true
+  invalidate(() => { current = false; tryingDefault.value = false })
+  tryingDefault.value = true
+  msg.value = ''
+  try {
+    await wan.rpc('nav_query', { op: 'login_default' })
+  } catch (err) {
+    if (current && !nav.value?.connected) msg.value = String(err)
+  } finally {
+    if (current) tryingDefault.value = false
+  }
+}, { immediate: true })
+
 function login() {
   run(async () => {
     await wan.rpc('nav_query', { op: 'login', username: user.value, password: password.value })
@@ -192,7 +208,8 @@ function command(op: string) {
       <button v-if="nav?.connected && page !== 'build'" class="dv-btn dv-btn-sm" :disabled="busy" @click="run(refresh)">刷新地图</button>
       <button v-if="nav?.connected && !wan.demo.value" class="dv-btn dv-btn-sm" @click="relogin = !relogin">重新登录</button>
     </div>
-    <form v-if="!nav?.connected || relogin" class="toolbar" @submit.prevent="login">
+    <div v-if="tryingDefault" role="status">正在登录底盘…</div>
+    <form v-else-if="wan.online.value && (!nav?.connected || relogin)" class="toolbar" @submit.prevent="login">
       <input class="dv-input" aria-label="底盘账号" v-model="user" required autocomplete="username" />
       <input class="dv-input" type="password" v-model="password" required placeholder="底盘密码" autocomplete="current-password" />
       <button class="dv-btn dv-btn-ok" :disabled="busy || !wan.online.value">登录底盘</button>

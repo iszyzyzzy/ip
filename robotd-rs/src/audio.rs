@@ -8,7 +8,7 @@ use std::{
 use tokio::sync::Notify;
 use tonic::Status;
 
-fn sound_dir() -> std::path::PathBuf {
+pub(crate) fn sound_dir() -> std::path::PathBuf {
     std::env::var_os("ROBOTD_SOUNDS_DIR")
         .map(Into::into)
         .unwrap_or_else(|| "/var/lib/robot-remote/sounds".into())
@@ -26,7 +26,7 @@ pub fn sound_names() -> Result<Vec<String>, Status> {
             .map_err(|e| Status::unavailable(e.to_string()))?
             .path();
         if path.extension().is_some_and(|x| x == "wav")
-            && path.is_file()
+            && path.is_file() && !path.is_symlink()
             && let Some(name) = path.file_stem().and_then(|s| s.to_str())
         {
             names.push(name.to_owned());
@@ -53,6 +53,8 @@ struct Manager {
     simulated: bool,
 }
 struct State {
+    paused: bool,
+    offset_ms: u32,
     queue: VecDeque<u8>,
     eof: bool,
     cancelled: bool,
@@ -81,7 +83,7 @@ impl Player {
         name: &str,
         rt: &tokio::runtime::Handle,
     ) -> anyhow::Result<Arc<Session>> {
-        self.play_wav(source, &sound_dir().join(format!("{name}.wav")), rt)
+        self.play_wav(source, &sound_dir().join(format!("{name}.wav")), rt, 0, false)
     }
 
     fn play_wav(
@@ -89,13 +91,21 @@ impl Player {
         source: Source,
         path: &std::path::Path,
         rt: &tokio::runtime::Handle,
+        offset_ms: u32,
+        paused: bool,
     ) -> anyhow::Result<Arc<Session>> {
+        anyhow::ensure!(!path.is_symlink(), "不支持符号链接");
         let mut reader = hound::WavReader::open(path)?;
         let spec = reader.spec();
         anyhow::ensure!(
             spec.sample_format == hound::SampleFormat::Int && spec.bits_per_sample == 16,
             "预制语音需要 PCM16 WAV"
         );
+        let duration_ms = (reader.duration() as u64 * 1000 / spec.sample_rate as u64) as u32;
+        anyhow::ensure!(duration_ms > 0 && offset_ms <= duration_ms, "进度超出音频范围");
+        if offset_ms > 0 {
+            reader.seek((offset_ms as u64 * spec.sample_rate as u64 / 1000) as u32)?;
+        }
         let session = self.start_track(
             source,
             pb::AudioHeader {
@@ -103,6 +113,17 @@ impl Player {
                 sample_rate_hz: spec.sample_rate,
             },
         )?;
+        {
+            let mut s = session.state.lock().unwrap();
+            s.paused = paused;
+            s.offset_ms = offset_ms;
+            s.status.preset = Some(pb::PresetPlayback {
+                name: path.file_stem().unwrap().to_string_lossy().into_owned(),
+                stream_id: s.status.stream_id.clone(),
+                duration_ms,
+                ..Default::default()
+            });
+        }
         let output = session.clone();
         let handle = rt.clone();
         rt.spawn_blocking(move || {
@@ -159,8 +180,42 @@ impl Player {
                 simulated: m.simulated,
                 ..Default::default()
             });
+        status.preset = m.tracks[Source::Preset as usize].as_ref().and_then(|track| {
+            let s = track.state.lock().unwrap();
+            let mut p = s.status.preset.clone()?;
+            p.phase = if s.paused && !s.done { "paused".into() } else { s.status.phase.clone() };
+            p.error = s.status.error.clone();
+            p.position_ms = match p.phase.as_str() {
+                "completed" => p.duration_ms,
+                "cancelled" => 0,
+                _ => (s.offset_ms + (s.status.submitted_frames * 1000 / track.rate as u64) as u32).min(p.duration_ms),
+            };
+            Some(p)
+        });
         status.volume = Some(m.volume.load(std::sync::atomic::Ordering::Relaxed));
         status
+    }
+    pub fn transport(&self, r: &pb::SpeakerRequest, rt: &tokio::runtime::Handle) -> Result<(), Status> {
+        let session = self.0.lock().unwrap().tracks[Source::Preset as usize].clone()
+            .ok_or_else(|| Status::failed_precondition("没有预制音频正在播放"))?;
+        let mut s = session.state.lock().unwrap();
+        if r.expected_stream != s.status.stream_id || s.done {
+            return Err(Status::failed_precondition("曲目已切换或结束"));
+        }
+        if r.stop {
+            drop(s);
+            session.cancel();
+        } else if let Some(ms) = r.seek_ms {
+            let name = &s.status.preset.as_ref().unwrap().name;
+            let path = sound_dir().join(format!("{name}.wav"));
+            let paused = r.paused.unwrap_or(s.paused);
+            drop(s);
+            self.play_wav(Source::Preset, &path, rt, ms, paused)
+                .map_err(|e| Status::failed_precondition(e.to_string()))?;
+        } else if let Some(paused) = r.paused {
+            s.paused = paused;
+        }
+        Ok(())
     }
     pub fn set_volume(&self, volume: u32) -> Result<(), Status> {
         if volume > 100 {
@@ -208,6 +263,8 @@ impl Player {
                 / 1000;
         let s = Arc::new(Session {
             state: Mutex::new(State {
+                paused: false,
+                offset_ms: 0,
                 queue: VecDeque::with_capacity(capacity),
                 eof: false,
                 cancelled: false,
@@ -445,7 +502,7 @@ impl Session {
         buffer_ms: f64,
     ) -> (usize, usize) {
         let mut s = self.state.lock().unwrap();
-        if s.done {
+        if s.done || s.paused {
             return (0, 0);
         }
         let frame = self.frame_bytes();
@@ -649,8 +706,16 @@ mod tests {
         cfg.enabled = true;
         let player = Player::new(cfg, true);
         let session = player
-            .play_wav(Source::Preset, &path, &tokio::runtime::Handle::current())
+            .play_wav(Source::Preset, &path, &tokio::runtime::Handle::current(), 0, true)
             .unwrap();
+        let command = pb::SpeakerRequest {
+            expected_stream: session.status().stream_id,
+            paused: Some(false),
+            ..Default::default()
+        };
+        let paused = player.status().preset.unwrap();
+        assert_eq!((paused.phase.as_str(), paused.duration_ms, paused.position_ms), ("paused", 250, 0));
+        player.transport(&command, &tokio::runtime::Handle::current()).unwrap();
         tokio::time::timeout(Duration::from_secs(3), async {
             while !session.state.lock().unwrap().done {
                 tokio::time::sleep(Duration::from_millis(5)).await;

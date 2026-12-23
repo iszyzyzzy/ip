@@ -170,6 +170,10 @@ impl RobotControl for Service {
             names: crate::audio::sound_names()?,
         }))
     }
+    async fn sound_file(&self, r: Request<pb::SoundFileRequest>) -> Result<Response<pb::SoundChunk>, Status> {
+        self.auth(&r)?;
+        reply!(self.hub.request(Op::SoundFile(r.into_inner()), false).await?, SoundChunk)
+    }
     async fn speaker(&self, r: Request<pb::SpeakerRequest>) -> Result<Response<pb::AudioStatus>, Status> {
         self.auth(&r)?;
         self.hub.request(Op::Speaker(r.into_inner()), false).await?;

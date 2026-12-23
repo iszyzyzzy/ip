@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import {
   Activity,
+  AudioLines,
   Navigation,
   ArrowLeft,
   Camera,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-vue-next'
 import ConnectionConfig from '@/components/config/ConnectionConfig.vue'
 import NavigationPanel from '@/components/config/NavigationPanel.vue'
+import AudioManager from '@/components/config/AudioManager.vue'
 import DiagnosticsPanel from '@/components/config/DiagnosticsPanel.vue'
 import GamepadBindingPanel from '@/components/config/GamepadBindingPanel.vue'
 import HeadEyesPanel from '@/components/config/HeadEyesPanel.vue'
@@ -28,12 +30,13 @@ import { useWanClient } from '@/lib/wan-client'
 const emit = defineEmits<{ back: [] }>()
 const wan = useWanClient()
 
-type SectionId = 'connection' | 'navigation' | 'presets' | 'sequences' | 'servo' | 'head' | 'gamepad' | 'diagnostics'
+type SectionId = 'connection' | 'navigation' | 'audio' | 'presets' | 'sequences' | 'servo' | 'head' | 'gamepad' | 'diagnostics'
 const section = ref<SectionId>(wan.mapping.value || wan.snapshot.value?.nav?.active ? 'navigation' : 'connection')
 
 const navItems: { id: SectionId, label: string, icon: any }[] = [
   { id: 'connection', label: '连接与系统设置', icon: PlugZap },
   { id: 'navigation', label: '建图与导航', icon: Navigation },
+  { id: 'audio', label: '音频管理', icon: AudioLines },
   { id: 'presets', label: '动作预设管理', icon: Camera },
   { id: 'sequences', label: '序列与补插曲线', icon: GitBranch },
   { id: 'servo', label: '手动舵机与标定', icon: Sliders },
@@ -104,6 +107,7 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
           <div class="main-inner">
             <ConnectionConfig v-if="section === 'connection'" />
             <NavigationPanel v-else-if="section === 'navigation'" />
+            <AudioManager v-else-if="section === 'audio'" />
             <PresetManager v-else-if="section === 'presets'" />
             <SequenceEditor v-else-if="section === 'sequences'" />
             <ServoDebugPanel v-else-if="section === 'servo'" />

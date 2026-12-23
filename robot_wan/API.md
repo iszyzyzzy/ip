@@ -43,6 +43,7 @@ APP 音轨在全双工模式下使用 **`sendrecv`**（SDP 须包含 Opus）；�
 | --- | --- | --- |
 | `get_state` / `get_config` / `list_actions` | `{}` | `RobotState` / `ConfigSnapshot` / `ActionList` |
 | `list_sounds` | `{}` | 车端预制语音文件名列表 `{"names":[…]}` |
+| `sound_file` | op 为 upload、read、rename、delete，name 不含 .wav | 需控制权，单块最多 32 KiB，上传使用固定 upload_id、字节 offset、Base64 data 和 last |
 | `speaker` | `{"sound":"问候"}` 播放音库中的 WAV，`{"volume":65}` 调车端扬声器音量 | 返回 AudioStatus。音量为 0～100，作用于当前和后续的音频；robotd 重启时恢复为 100 |
 | `acquire` | 可选 `ttl_ms`（默认 5000，范围 200..=15000）、可选 `clear_latch` | `epoch`、`ttl_ms` |
 | `renew` | `epoch` | 同接管结果，建议每 1000~1500 ms 显式发送 |
@@ -124,3 +125,9 @@ robot-link --robot-id car-01 --signal wss://robot.example.com/robot/v1/signal \
 上线时安装并修改 [车端 systemd 模板](deploy/robot-link.service) 的信令地址、相机参数和凭据文件。随后执行 `systemctl disable --now robot-remote.service` 并启用 `robot-link.service`。两个服务配置为互斥，避免同时读取蓝牙手柄。旧网页服务文件和资产留作回退，蓝牙手柄绑定沿用运行账号的 `~/.config/robot-remote/gamepad.json`。公网信令另有 [systemd 模板](deploy/robot-wan-signal.service)。
 
 本地先构建 `robotd-rs` 和 `robot_wan` 的 debug 二进制，再用 `uv run --extra wan-test python -m unittest discover -s robot_wan/tests -v` 启动测试对端。测试使用 FFmpeg 合成相机和模拟麦克风。跨网 NAT/TURN、实车 UVC 与 ALSA 端到端延迟应在各自的实际环境中验证。
+
+## 底盘登录与音频控制
+
+打开导航页时先发一次 `nav_query` 的 `login_default`，由 robot-link 读取 systemd 服务凭据 `navigation-password` 并以 admin 登录。部署时可在 robot-link.service 的 [Service] 中配置 `LoadCredential=navigation-password:/etc/robot-wan/navigation-password`，凭据文件仅允许 root 读取。未配置或登录失败时客户端显示手动登录。Linux 下底盘 HTTP 仅走 eth0。
+
+预制音频状态见 `audio.preset`。向 `speaker` 传入当前 `expected_stream` 和 `paused`、`seek_ms` 或 `stop`，避免旧面板操作影响新曲目。

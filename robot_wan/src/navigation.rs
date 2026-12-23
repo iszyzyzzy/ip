@@ -57,8 +57,12 @@ pub struct Navigation {
 
 impl Default for Navigation {
     fn default() -> Self {
+        let builder = Client::builder();
+        // 底盘使用 HTTP，专线断开时不能把登录信息发往蜂窝默认路由。
+        #[cfg(target_os = "linux")]
+        let builder = builder.interface("eth0");
         Self {
-            http: Client::builder()
+            http: builder
                 .no_proxy()
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(2))
@@ -251,11 +255,27 @@ impl Navigation {
     pub async fn query(&self, params: Value) -> Result<Value> {
         let map = json!({"mapName":params["map"]});
         match params["op"].as_str().unwrap_or("") {
-            "login" => {
+            "login" | "login_default" => {
+                let credentials = if params["op"] == "login_default" {
+                    if !self.token.lock().unwrap().is_empty() {
+                        return Ok(Value::Null);
+                    }
+                    let missing = "车端未配置默认密码，请手动登录";
+                    let dir = std::env::var_os("CREDENTIALS_DIRECTORY").context(missing)?;
+                    let password = std::fs::read_to_string(
+                        std::path::PathBuf::from(dir).join("navigation-password"),
+                    )
+                    .context(missing)?;
+                    let password = password.trim_end();
+                    ensure!(!password.is_empty(), missing);
+                    json!({"username":"admin","password":password})
+                } else {
+                    json!({"username":params["username"],"password":params["password"]})
+                };
                 let result = self
                     .http
                     .post(format!("http://{HOST}/admin/login"))
-                    .json(&json!({"username":params["username"],"password":params["password"]}))
+                    .json(&credentials)
                     .send()
                     .await?
                     .error_for_status()?
@@ -263,6 +283,7 @@ impl Navigation {
                     .await?;
                 let auth = data(result)?;
                 let token = auth["accessToken"].as_str().context("底盘未返回登录令牌")?;
+                ensure!(!token.is_empty(), "底盘返回了空令牌");
                 *self.token.lock().unwrap() = token.into();
                 Ok(Value::Null)
             }

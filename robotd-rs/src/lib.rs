@@ -6,6 +6,7 @@ pub mod drivers;
 pub mod h7;
 pub mod network;
 pub mod server;
+mod sounds;
 pub mod store;
 pub mod validation;
 mod waist;

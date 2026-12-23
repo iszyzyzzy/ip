@@ -21,6 +21,7 @@ service RobotControl {
   rpc ZeroNeck(ZeroRequest) returns (Ack);
   rpc ListActions(Empty) returns (ActionList);
   rpc ListSounds(Empty) returns (SoundList);
+  rpc SoundFile(SoundFileRequest) returns (SoundChunk);
   rpc Speaker(SpeakerRequest) returns (AudioStatus);
   rpc PutAction(ActionUpdate) returns (ActionRecord);
   rpc CapturePreset(PresetCapture) returns (ActionRecord);
@@ -34,7 +35,33 @@ service RobotControl {
 }
 message Empty {}
 message SoundList { repeated string names = 1; }
-message SpeakerRequest { optional string sound = 1; optional uint32 volume = 2; }
+message SpeakerRequest {
+  optional string sound = 1;
+  optional uint32 volume = 2;
+  optional bool paused = 3;
+  optional uint32 seek_ms = 4;
+  bool stop = 5;
+  string expected_stream = 6;
+}
+message SoundFileRequest {
+  string token = 1;
+  string op = 2;
+  string name = 3;
+  string new_name = 4;
+  uint32 offset = 5;
+  bytes data = 6;
+  bool last = 7;
+  string upload_id = 8;
+}
+message SoundChunk { bytes data = 1; uint32 size = 2; }
+message PresetPlayback {
+  string name = 1;
+  string stream_id = 2;
+  uint32 position_ms = 3;
+  uint32 duration_ms = 4;
+  string phase = 5;
+  string error = 6;
+}
 message Ack { uint64 revision = 1; }
 message ConfigSnapshot { uint64 revision = 1; google.protobuf.Struct config = 2; }
 message ConfigUpdate { uint64 expected_revision = 1; google.protobuf.Struct config = 2; }
@@ -200,4 +227,5 @@ message AudioStatus {
   double device_buffer_ms = 13;
   string error = 14;
   optional uint32 volume = 15;
+  PresetPlayback preset = 16;
 }

@@ -115,6 +115,7 @@ const LEASE_METHODS = new Set([
   'set_uplink',
   'set_ai',
   'nav_task',
+  'sound_file',
 ])
 
 const reconnecting = ref(false)

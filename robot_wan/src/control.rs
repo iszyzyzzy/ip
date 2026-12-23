@@ -250,6 +250,7 @@ impl Control {
                 | "set_uplink"
                 | "set_ai"
                 | "nav_task"
+                | "sound_file"
         );
         if uses_lease || method == "acquire" {
             let state = self.state.lock().unwrap();

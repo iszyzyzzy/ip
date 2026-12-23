@@ -81,6 +81,7 @@ impl Robot {
             "update_eyes" => invoke!(update_eyes, EyesUpdate, ConfigSnapshot),
             "list_actions" => invoke!(list_actions, Empty, ActionList),
             "list_sounds" => invoke!(list_sounds, Empty, SoundList),
+            "sound_file" => invoke!(sound_file, SoundFileRequest, SoundChunk),
             "speaker" => invoke!(speaker, SpeakerRequest, AudioStatus),
             "put_action" => invoke!(put_action, ActionUpdate, ActionRecord),
             "delete_action" => invoke!(delete_action, ActionDelete, Ack),

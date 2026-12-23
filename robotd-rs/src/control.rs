@@ -35,6 +35,7 @@ pub enum Op {
     Cancel(pb::LeaseRequest),
     Audio(pb::AudioHeader),
     Speaker(pb::SpeakerRequest),
+    SoundFile(pb::SoundFileRequest),
     Shutdown,
 }
 #[allow(clippy::large_enum_variant)]
@@ -43,6 +44,7 @@ pub enum Reply {
     Lease(pb::Lease),
     Ack(pb::Ack),
     Actions(pb::ActionList),
+    SoundChunk(pb::SoundChunk),
     Action(pb::ActionRecord),
     Audio(Arc<Session>),
 }
@@ -308,6 +310,7 @@ struct Engine {
     lease_end: Instant,
     action: Option<ActiveAction>,
     action_sound: Option<Arc<Session>>,
+    upload: Option<crate::sounds::Upload>,
     chassis: Option<pb::ChassisTarget>,
     chassis_end: Instant,
     next_chassis: Instant,
@@ -341,6 +344,7 @@ impl Engine {
             lease_end: Instant::now(),
             action: None,
             action_sound: None,
+            upload: None,
             chassis: None,
             chassis_end: Instant::now(),
             next_chassis: Instant::now(),
@@ -761,8 +765,34 @@ impl Engine {
                 self.stop_motion(false);
                 Ok(self.ack())
             }
+            Op::SoundFile(r) => {
+                self.lease(&r.token)?;
+                if matches!(r.op.as_str(), "delete" | "rename") {
+                    if self.action.is_some() {
+                        return Err(Status::failed_precondition("请先结束动作"));
+                    }
+                    for record in self.store.actions()?.actions {
+                        let Some(action) = record.action else { continue };
+                        let mut events = action.steps.iter().filter_map(|s| s.event.as_ref()).collect::<Vec<_>>();
+                        if let Some(pb::action::Definition::Sequence(seq)) = &action.definition {
+                            events.extend(seq.steps.iter().filter_map(|s| s.event.as_ref()));
+                        }
+                        if events.iter().any(|e| matches!(&e.kind, Some(pb::sequence_event::Kind::Sound(n)) if n == &r.name)) {
+                            return Err(Status::failed_precondition(format!("音频仍被动作「{}」使用", action.name)));
+                        }
+                    }
+                    if self.audio.status().preset.is_some_and(|p| p.name == r.name && !matches!(p.phase.as_str(),"completed"|"cancelled"|"failed")) {
+                        return Err(Status::failed_precondition("请先停止播放"));
+                    }
+                }
+                Ok(Reply::SoundChunk(crate::sounds::manage(&mut self.upload, r)?))
+            }
             Op::Speaker(r) => {
                 if let Some(v) = r.volume { self.audio.set_volume(v)?; }
+                if r.stop || r.seek_ms.is_some() || r.paused.is_some() {
+                    if self.latched && !r.stop { return Err(Status::failed_precondition("停止锁定")); }
+                    self.audio.transport(&r, &self.rt)?;
+                }
                 if let Some(name) = r.sound {
                     if self.latched { return Err(Status::failed_precondition("停止锁定，不能播放音频")); }
                     if !crate::audio::sound_names()?.contains(&name) {
