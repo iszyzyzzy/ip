@@ -27,6 +27,20 @@ sudo robot-network backup
 电脑有线口设为 `192.168.77.2/30`（掩码 `255.255.255.252`），网关和 DNS 留空，
 用 `ssh iprpi@192.168.77.1` 登录。不需要路由器；eth0 原有 DHCP 配置保留。
 
+### 与松灵导航共用 eth0
+
+确认 `10.7.5.98` 未被占用，通过 Wi-Fi 或 4G 进入车端，在本目录运行
+`sudo sh install-navigation.sh`。它将 eth0 的首选配置切换为 `10.7.5.98/24`，
+保留独立的 rescue0，并且不给导航口设置默认路由。同步更新 `robot-network.py`
+（运行 `sudo sh install.sh`），避免底盘专线阻止 fallback 热点启动。
+`ip route get 10.7.5.99` 应显示 eth0 和源地址 10.7.5.98。
+
+- 用交换机同时接电脑、树莓派和底盘时，电脑可设 `10.7.5.97/24` 访问树莓派 .98 和底盘 .99；
+  需要有线救援时另配 `192.168.77.2/30`。两者网关、DNS 均留空。不能复用底盘 IP。
+- 只有一条线时，拔掉底盘再直连电脑，原救援地址照用，此时无导航链路。
+- 还原普通有线 DHCP：`sudo nmcli connection modify robot-navigation connection.autoconnect no`，
+  然后 `sudo nmcli connection down robot-navigation`，再启用原有线连接。
+
 场馆 Wi-Fi + USB 4G 双出口使用 `venue`。先保存场馆 Wi-Fi 并开启自动连接，确认 4G 能单独访问
 `https://www.zhouyi619.top/robot-wan/healthz`。在已安装上述网络服务的车上更新脚本并启用：
 

@@ -277,10 +277,20 @@ impl Navigation {
                     .post(format!("http://{HOST}/admin/login"))
                     .json(&credentials)
                     .send()
-                    .await?
+                    .await
+                    .map_err(|err| {
+                        if err.is_timeout() {
+                            anyhow::anyhow!("底盘登录超时，请检查 eth0 网线、专线地址和导航服务")
+                        } else if err.is_connect() {
+                            anyhow::anyhow!("无法连接底盘 {HOST}:80，请检查 eth0 专线和导航服务")
+                        } else {
+                            anyhow::anyhow!("底盘登录请求失败：{err}")
+                        }
+                    })?
                     .error_for_status()?
                     .json()
-                    .await?;
+                    .await
+                    .context("底盘登录响应不是 JSON，请核对导航服务地址")?;
                 let auth = data(result)?;
                 let token = auth["accessToken"].as_str().context("底盘未返回登录令牌")?;
                 ensure!(!token.is_empty(), "底盘返回了空令牌");
