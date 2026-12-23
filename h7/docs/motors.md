@@ -44,7 +44,11 @@ python3 tools/waist.py --port /dev/ttyACM0 --restore waist.json
 
 ## 头部机械限位校准
 
-头腰共用 CAN2 时先用 info 确认 H7 为 v1.3.6，旧固件会将俯仰指令发给腰部。H7 在板上完成堵转检测。先停止占用 H7 串口的 robotd，再逐轴调用：
+当前实车使用 v1.3.7。先支撑头部并停止 robotd，独占串口。手动寻边运行
+`python3 tools/manual_edges.py --port /dev/ttyACM0 --axis yaw`（俯仰用 pitch）。
+一声开始，手动转到一端并停稳；两声提示换到另一端，三声表示两端已采集。仅输出计数，不自动写入。重复测量核对后再设定范围。
+
+自动寻边会驱动电机。先用 info 确认 H7 至少为 v1.3.6，再逐轴调用：
 
 ```sh
 python3 tools/dm_can.py --port /dev/ttyACM0 motor-home --axis yaw

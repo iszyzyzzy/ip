@@ -93,7 +93,7 @@ RX 的 sequence 独立于命令；ACK/RX/TX_RESULT 可穿插出现，上位机�
 
 成功 ACK 的 command/status 后：firmware_major u8、minor u8、patch u8、channel_count u8（3）、max_data_length u8（64）、tx_slots u8（每路 16）、capabilities u16、board_name ASCII 剩余字节（`DM-H723`，无末尾 NUL）。
 
-capabilities bit0=经典 CAN，bit1=CAN FD，bit2=只听，bit3=内部回环，bit4=双电机位置闭环。当前固件版本 1.1.0。
+capabilities bit0=经典 CAN，bit1=CAN FD，bit2=只听，bit3=内部回环，bit4=双电机位置闭环，bit5=板端寻边，bit6=蜂鸣提示。v1.3.7 的 BEEP（0x17）使用通道 0、flags 0，载荷为 1 字节次数（1～3），每声 90 ms，间隔 110 ms，不等待播放完成即应答。
 
 ### 电机命令
 

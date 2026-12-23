@@ -42,7 +42,7 @@ def main():
     group.add_argument("--restore", type=Path)
     args = parser.parse_args()
     with Bridge(args.port) as board:
-        if board.info()["firmware"] != "1.3.6":
+        if board.info()["firmware"] not in ("1.3.6", "1.3.7"):
             raise RuntimeError("需要头腰共线固件 v1.3.6")
         board.configure(2)
         pmax = ranges(board, 1)

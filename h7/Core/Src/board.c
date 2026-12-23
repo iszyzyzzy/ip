@@ -45,6 +45,34 @@ static void clock_init(void)
     HAL_RCCEx_CRSConfig(&crs);
 }
 
+static uint32_t beep_start;
+static uint8_t beep_count;
+
+void board_beep(uint8_t count)
+{
+    __HAL_RCC_TIM12_CLK_ENABLE();
+    TIM12->PSC=HAL_RCC_GetPCLK1Freq()*2U/1000000U-1U;
+    TIM12->ARR=499;
+    TIM12->CCMR1=TIM_CCMR1_OC2M_1|TIM_CCMR1_OC2M_2;
+    TIM12->CCR2=125;
+    TIM12->CCER=TIM_CCER_CC2E;
+    TIM12->EGR=TIM_EGR_UG;
+    TIM12->CR1=TIM_CR1_CEN;
+    GPIO_InitTypeDef pin={.Pin=GPIO_PIN_15,.Mode=GPIO_MODE_AF_PP,.Alternate=GPIO_AF2_TIM12};
+    HAL_GPIO_Init(GPIOB,&pin);
+    beep_count=count;
+    beep_start=HAL_GetTick();
+}
+
+void board_beep_poll(void)
+{
+    /* 提示音不能阻塞 1 ms 电机闭环。 */
+    if (!beep_count) return;
+    uint32_t elapsed=HAL_GetTick()-beep_start;
+    if (elapsed>=beep_count*200U) beep_count=0;
+    TIM12->CCR2=beep_count && elapsed%200U<90U ? 125U : 0U;
+}
+
 void board_init(void)
 {
     clock_init();

@@ -161,7 +161,7 @@ def main():
         parser.error(f"搜索跨度需要在 12°～{maximum:g}° 内")
 
     with Bridge(args.port, timeout=0.25) as bridge:
-        if bridge.info()["firmware"] != "1.3.6":
+        if bridge.info()["firmware"] not in ("1.3.6", "1.3.7"):
             raise RuntimeError("校准用于采用 CAN2、偏航 ID4、俯仰 ID2 的 H7 v1.3.6 固件")
         try:
             result = calibrate(bridge, args.axis, span, rehome=args.rehome, center_degrees=args.center_deg)

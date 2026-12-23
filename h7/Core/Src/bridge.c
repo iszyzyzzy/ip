@@ -158,13 +158,17 @@ static void dispatch(const proto_packet_t *p)
     out.payload[0]=p->type;
     uint8_t status=STATUS_INVALID;
     if (p->type==CMD_INFO && p->channel==0 && !p->flags && !p->length) {
-        static const uint8_t info[]={1,3,6,3,64,16,0x3f,0,'D','M','-','H','7','2','3'};
+        static const uint8_t info[]={1,3,7,3,64,16,0x7f,0,'D','M','-','H','7','2','3'};
         memcpy(out.payload+2,info,sizeof(info));
         out.length+=sizeof(info);
         status=STATUS_OK;
     } else if (p->type==CMD_PING && p->channel==0 && !p->flags && p->length<=78) {
         memcpy(out.payload+2,p->payload,p->length);
         out.length+=p->length;
+        status=STATUS_OK;
+    } else if (p->type==CMD_BEEP && !p->channel && !p->flags && p->length==1 &&
+               p->payload[0]>=1 && p->payload[0]<=3) {
+        board_beep(p->payload[0]);
         status=STATUS_OK;
     } else if (p->type==CMD_WAIST_REFERENCE && p->channel==MOTOR_CAN_CHANNEL &&
                !p->flags && p->length==6) {
@@ -324,6 +328,7 @@ void bridge_poll(void)
         if (proto_feed(&parser,byte,&p)) dispatch(&p);
     }
     motor_poll(HAL_GetTick(),usb_active && seen_epoch==session_epoch);
+    board_beep_poll();
     cdc_poll();
     poll_usb_tx();
 }
