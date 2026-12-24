@@ -130,7 +130,7 @@ const rows = computed(() => {
 const alertText = computed(() => {
   if (wan.backendError.value) return `robotd 异常：${wan.backendError.value.message}`
   if (wan.state.value?.fault) return `设备故障：${wan.state.value.fault}`
-  if (wan.state.value?.latched) return '急停锁定中，请确认安全后点击「解锁并控制」'
+  if (wan.state.value?.latched) return '急停锁定中，请确认安全后点击「解锁控制」'
   return ''
 })
 </script>

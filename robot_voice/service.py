@@ -127,29 +127,29 @@ def create_app(models):
                         await write(pcm)
 
                     while sentence is not None:
-                        await speak(client, backend, sentence, send_pcm)
+                        await speak(client, backend, config["voices"][backend], sentence, send_pcm)
                         sentence = await next_sentence()
                 log.info("轮次=%s 回答=%s", turn, await reader)
             finally:
                 reader.cancel()
                 await asyncio.gather(reader, return_exceptions=True)
 
-    def local_samples(sentence):
-        samples = mandarin.generate(sentence)
+    def local_samples(sentence, speaker=""):
+        samples = None if speaker else mandarin.generate(sentence)
         if samples is None:
-            samples = voice.generate(sentence, sid=3).samples
+            samples = voice.generate(sentence, sid=int(speaker or 3)).samples
         return (np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes()
 
-    async def speak(client, backend, sentence, send_pcm):
+    async def speak(client, backend, speaker, sentence, send_pcm):
         if backend != "local":
             received = False
-            async for pcm in remote[backend][0](client, sentence):
+            async for pcm in remote[backend][0](client, sentence, speaker):
                 await send_pcm(pcm)
                 received = True
             if not received:
                 raise RuntimeError(f"{backend} 未返回音频")
             return
-        pcm = await asyncio.to_thread(local_samples, sentence)
+        pcm = await asyncio.to_thread(local_samples, sentence, speaker)
         for offset in range(0, len(pcm), 4096):
             await send_pcm(pcm[offset:offset + 4096])
 
@@ -161,8 +161,8 @@ def create_app(models):
         try:
             msg = await ws.receive_json(timeout=5)
             if "settings" in msg:
-                settings.save(msg["settings"])
-            await ws.send_json(settings.public())
+                settings.save(msg["settings"], voice.num_speakers)
+            await ws.send_json(dict(settings.public(), speakers=voice.num_speakers))
         except (KeyError, TypeError, ValueError, OSError) as err:
             await ws.send_json({"error": str(err)})
         await ws.close()
@@ -226,11 +226,6 @@ def create_app(models):
         return ws
 
     async def listener(app):
-        keyword = os.getenv("VOICE_WAKE_WORD", "").strip()
-        if not keyword:
-            yield
-            return
-
         async def respond(text):
             if not lock.locked():
                 async with lock:
@@ -244,7 +239,8 @@ def create_app(models):
                 async with playback(None, None, {}, voice.sample_rate) as send_pcm:
                     await send_pcm(greeting)
 
-        task = asyncio.create_task(wake.listen(keyword, lock.locked, model.create_stream, decode, respond, acknowledge))
+        task = asyncio.create_task(wake.listen(lambda: settings.data["wake_word"], lock.locked,
+                                               model.create_stream, decode, respond, acknowledge))
         try:
             yield
         finally:

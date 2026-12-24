@@ -24,7 +24,7 @@ DEEPSEEK_MODEL=deepseek-flash
 
 凭据文件由 root 持有，权限 0600。修改后运行 `sudo systemctl restart robot-voice`。用 `journalctl -u robot-voice -f -o cat` 查看每轮识别文本、模型回答、播放完成或失败阶段。
 
-「现场回答音色来源」可选择车载本地、DeepSeek、豆包 TTS 3.0 或讯飞。识别仍在车上完成，远程合成只发送回答文本，返回的 PCM 按句流入车端混音器。DeepSeek 复用现有的 `DEEPSEEK_API_KEY`，可用 `DEEPSEEK_TTS_VOICE` 指定 stella 或 tide。讯飞需在车端 `/etc/robot-voice.env` 配置下列变量，发音人应已在该应用开通。修改后重启 robot-voice。安装服务时将 remote_tts.py 放在 service.py 同目录。
+在客户端「AI 语音设置 → 语音合成服务」选择车载本地、DeepSeek、豆包 TTS 3.0 或讯飞。各服务分别保存音色，下一轮现场回答生效。本地可选自动或指定 Kokoro 编号，云端填写账号已开通的音色 ID。识别在车上完成，远程合成只发送回答文本。环境变量用于初始化音色，保存后以车端配置为准。DeepSeek 复用 `DEEPSEEK_API_KEY`，可用 `DEEPSEEK_TTS_VOICE` 指定 stella 或 tide。讯飞需在车端 `/etc/robot-voice.env` 配置下列变量，修改环境变量后重启 robot-voice。安装服务时将 remote_tts.py 放在 service.py 同目录。
 
 ```ini
 XFYUN_APP_ID=
@@ -37,7 +37,7 @@ XFYUN_VOICE=xiaoyan
 
 ## 车载唤醒
 
-在 `/etc/robot-voice.env` 设置 `VOICE_WAKE_WORD=你好机器人`，运行 `systemctl enable --now robot-voice`；修改已有服务的配置后需重启。监听由 robot-voice 管理，无需连接遥控客户端。默认选择第一块有录音通道的 ALSA 设备；可用 `VOICE_CAPTURE_DEVICE` 指定设备。无设备时每三秒重新枚举。
+在「AI 语音设置」填写唤醒词并保存，留空关闭唤醒。保存后无需重启，客户端断开后仍按车端设置运行。首次配置前使用 `VOICE_WAKE_WORD`。默认选择第一块有录音通道的 ALSA 设备；可用 `VOICE_CAPTURE_DEVICE` 指定设备。无设备时每三秒重新枚举。
 
 - 连说“你好机器人，现在几点了”：只将唤醒词后面的“现在几点了”送进对话接口，直接回答。
 - 只说“你好机器人”：播放本地预合成的“嗨！”，播完重新开麦，八秒内开始提问。播放提示和回答时停录，避免扬声器回灌。

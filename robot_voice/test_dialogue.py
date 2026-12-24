@@ -16,6 +16,18 @@ class DialogueTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(after_keyword("你好机器人。", "你好机器人"), "")
         self.assertIsNone(after_keyword("几点了", "你好机器人"))
 
+    def test_voice_and_wake_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Settings(Path(tmp) / "dialogue.json")
+            cfg.save(dict(cfg.public(), wake_word=" 你好小鱼 ", voices={"local": "0", "xfyun": "test"}), 4)
+            cfg = Settings(cfg.path)
+            self.assertEqual(cfg.public()["wake_word"], "你好小鱼")
+            self.assertEqual(cfg.public()["voices"]["xfyun"], "test")
+            with self.assertRaises(ValueError):
+                cfg.save(dict(cfg.public(), voices={"local": "4"}), 4)
+            cfg.save(dict(cfg.public(), wake_word=""), 4)
+            self.assertEqual(Settings(cfg.path).public()["wake_word"], "")
+
     def test_key_stays_with_endpoint(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = Settings(Path(tmp) / "dialogue.json")

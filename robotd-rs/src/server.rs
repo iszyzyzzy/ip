@@ -96,10 +96,14 @@ impl RobotControl for Service {
         r: Request<pb::AcquireRequest>,
     ) -> Result<Response<pb::Lease>, Status> {
         self.auth(&r)?;
-        reply!(
-            self.hub.request(Op::Acquire(r.into_inner()), false).await?,
-            Lease
-        )
+        let request = r.into_inner();
+        let mut result = self.hub.request(Op::Acquire(request.clone()), false).await?;
+        if let Reply::Clearing(revision) = result {
+            // 等新系统帧和驻车反馈时，控制线程必须仍可处理急停。
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            result = self.hub.request(Op::FinishUnlock(request, revision), false).await?;
+        }
+        reply!(result, Lease)
     }
     async fn renew_control(
         &self,

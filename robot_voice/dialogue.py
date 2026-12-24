@@ -12,17 +12,22 @@ class Settings:
     def __init__(self, path):
         self.path = Path(path)
         self.data = dict(url=DEFAULT_URL, model=os.getenv("DEEPSEEK_MODEL", "deepseek-flash"),
-                         prompt=DEFAULT_PROMPT, tts="xfyun", key="")
+                         prompt=DEFAULT_PROMPT, tts="xfyun", key="",
+                         wake_word=os.getenv("VOICE_WAKE_WORD", "").strip(),
+                         voices={"xfyun": os.getenv("XFYUN_VOICE", "xiaoyan"),
+                                 "deepseek": os.getenv("DEEPSEEK_TTS_VOICE", "stella"),
+                                 "doubao": os.getenv("DOUBAO_VOICE") or "multi_female_tuanzi_v3_uranus_bigtts",
+                                 "local": ""})
         if self.path.exists():
             self.data.update(json.loads(self.path.read_text()))
 
     def public(self):
         data = self.data.copy()
         data["has_key"] = bool(data.pop("key"))
-        data["wake_word"] = os.getenv("VOICE_WAKE_WORD", "")
+        data["voices"] = self.data["voices"].copy()
         return data
 
-    def save(self, values):
+    def save(self, values, speakers=0):
         url = values["url"].strip()
         parsed = urlsplit(url)
         if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.query:
@@ -35,6 +40,24 @@ class Settings:
         if not key and url == self.data["url"] and not values.get("clear_key"):
             key = self.data["key"]
         data = dict(url=url, model=model, tts=values["tts"], prompt=values["prompt"].strip(), key=key)
+        keyword = values.get("wake_word", self.data["wake_word"])
+        if not isinstance(keyword, str) or len(keyword.strip()) > 32:
+            raise ValueError("唤醒词最多 32 个字符")
+        data["wake_word"] = keyword.strip()
+        voices = values.get("voices", {})
+        if not isinstance(voices, dict):
+            raise ValueError("音色设置格式不正确")
+        data["voices"] = self.data["voices"].copy()
+        for provider, value in voices.items():
+            if provider not in data["voices"] or not isinstance(value, str) or len(value) > 128:
+                raise ValueError("音色设置无效")
+            value = value.strip()
+            if provider == "local":
+                if value and (not value.isdecimal() or int(value) >= speakers):
+                    raise ValueError("本地音色编号超出可选范围")
+            elif not value or not value.isprintable():
+                raise ValueError("请填写云端音色 ID")
+            data["voices"][provider] = value
         tmp = self.path.with_suffix(".tmp")
         with open(tmp, "w", encoding="utf-8", opener=lambda p, f: os.open(p, f, 0o600)) as f:
             json.dump(data, f, ensure_ascii=False)

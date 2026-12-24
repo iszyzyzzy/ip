@@ -22,6 +22,7 @@ pub enum Op {
     Update(pb::ConfigUpdate),
     Eyes(pb::EyesUpdate),
     Acquire(pb::AcquireRequest),
+    FinishUnlock(pb::AcquireRequest, u64),
     Renew(pb::LeaseRequest),
     Release(pb::LeaseRequest),
     Targets(pb::TargetRequest),
@@ -42,6 +43,7 @@ pub enum Op {
 pub enum Reply {
     Config(pb::ConfigSnapshot),
     Lease(pb::Lease),
+    Clearing(u64),
     Ack(pb::Ack),
     Actions(pb::ActionList),
     SoundChunk(pb::SoundChunk),
@@ -676,6 +678,12 @@ impl Engine {
                 self.revision += 1;
                 Ok(self.config())
             }
+            Op::FinishUnlock(r, revision) => {
+                if self.revision != revision || !self.devices.as_ref().is_some_and(|d| d.parked_after_reset()) {
+                    return Err(Status::failed_precondition("未确认急停解除和驻车，请检查急停开关及底盘反馈"));
+                }
+                self.process(Op::Acquire(r))
+            }
             Op::Acquire(r) => {
                 if self.lease.is_some() {
                     return Err(Status::resource_exhausted("控制权已占用"));
@@ -707,7 +715,16 @@ impl Engine {
                     };
                     return Err(Status::failed_precondition(msg));
                 }
-                let result = self.devices.as_mut().unwrap().begin();
+                let devices = self.devices.as_mut().unwrap();
+                if devices.chassis_estop() {
+                    if !r.clear_latch || !self.latched {
+                        return Err(Status::failed_precondition("请释放硬件急停后手动解锁控制"));
+                    }
+                    devices.clear_chassis_estop().map_err(|e| Status::failed_precondition(e.to_string()))?;
+                    self.revision += 1;
+                    return Ok(Reply::Clearing(self.revision));
+                }
+                let result = devices.begin();
                 self.io_result(result)?;
                 self.latched = false;
                 let l = pb::Lease {
@@ -978,6 +995,10 @@ impl Engine {
         if now >= self.next_poll {
             if let Some(d) = &mut self.devices {
                 let r = d.poll();
+                if d.chassis_estop() && !self.latched {
+                    self.latched = true;
+                    self.stop_motion(true);
+                }
                 let _ = self.io_result(r);
             }
             self.next_poll = now + Duration::from_millis(20);

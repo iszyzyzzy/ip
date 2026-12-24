@@ -8,7 +8,6 @@ import {
   ArrowLeft,
   Camera,
   Eye,
-  Gamepad2,
   GitBranch,
   Hand,
   OctagonX,
@@ -23,7 +22,6 @@ import OnboardSettings from '@/components/config/OnboardSettings.vue'
 import NavigationPanel from '@/components/config/NavigationPanel.vue'
 import AudioManager from '@/components/config/AudioManager.vue'
 import DiagnosticsPanel from '@/components/config/DiagnosticsPanel.vue'
-import GamepadBindingPanel from '@/components/config/GamepadBindingPanel.vue'
 import HeadEyesPanel from '@/components/config/HeadEyesPanel.vue'
 import PresetManager from '@/components/config/PresetManager.vue'
 import SequenceEditor from '@/components/config/SequenceEditor.vue'
@@ -35,7 +33,7 @@ const emit = defineEmits<{ back: [] }>()
 const wan = useWanClient()
 const hasDemo = !!demoEnabled
 
-type SectionId = ConfigShortcut | 'audio' | 'ai' | 'connection' | 'servo' | 'gamepad' | 'diagnostics'
+type SectionId = ConfigShortcut | 'audio' | 'ai' | 'connection' | 'servo' | 'diagnostics'
 const section = ref<SectionId>(wan.demo.value || wan.state.value?.teaching_mask ? 'presets' : wan.mapping.value || wan.snapshot.value?.nav?.active ? 'navigation' : 'connection')
 
 defineExpose({ openSection(id: ConfigShortcut) { section.value = id } })
@@ -49,7 +47,6 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
   { id: 'sequences', label: '序列与补插曲线', icon: GitBranch },
   { id: 'servo', label: '手动舵机与标定', icon: Sliders },
   { id: 'head', label: '头部与眼屏调试', icon: Eye },
-  { id: 'gamepad', label: '车端蓝牙手柄', icon: Gamepad2 },
   { id: 'diagnostics', label: '状态诊断与日志', icon: Activity },
 ]
 </script>
@@ -86,10 +83,11 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
         </button>
         <button
           class="dv-btn dv-btn-sm dv-btn-danger"
+          :class="{ 'stop-latched': wan.state.value?.latched }"
           :disabled="!wan.online.value"
           @click="wan.emergencyStop()"
         >
-          <OctagonX :size="14" /> 急停
+          <OctagonX :size="14" /> {{ wan.state.value?.latched ? '已急停' : '急停' }}
         </button>
       </div>
     </header>
@@ -106,8 +104,7 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
               v-for="item in navItems"
               :key="item.id"
               class="dv-btn nav-item"
-              :disabled="(item.id === 'servo' && !!wan.state.value?.teaching_mask) ||
-                (wan.demo.value && item.id === 'gamepad')"
+              :disabled="item.id === 'servo' && !!wan.state.value?.teaching_mask"
               :class="{ active: section === item.id }"
               @click="section = item.id"
             >
@@ -130,7 +127,6 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
             <SequenceEditor v-else-if="section === 'sequences'" />
             <ServoDebugPanel v-else-if="section === 'servo'" />
             <HeadEyesPanel v-else-if="section === 'head'" />
-            <GamepadBindingPanel v-else-if="section === 'gamepad'" />
             <DiagnosticsPanel v-else />
           </div>
         </dv-border-box-13>

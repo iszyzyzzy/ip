@@ -159,14 +159,6 @@ export interface ActionRecord {
   }
 }
 
-export interface GamepadStatus {
-  device: string
-  error: string
-  controlling: boolean
-  held: string[]
-  bindings: Record<string, string>
-}
-
 export type SpeedGear = 'low' | 'mid' | 'high'
 
 export interface GearSpeeds {

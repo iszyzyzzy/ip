@@ -112,6 +112,13 @@ body,
   box-shadow: inset 0 0 14px rgba(255, 120, 136, 0.25), 0 0 14px rgba(255, 46, 67, 0.35);
 }
 
+.dv-btn.dv-btn-danger.stop-latched,
+.dv-btn.dv-btn-danger.stop-latched:hover:not(:disabled) {
+  color: #ffe0a1;
+  background: #522909;
+  border-color: #ffad35;
+  box-shadow: inset 0 0 14px #ff930035;
+}
 .dv-btn-danger:hover:not(:disabled) {
   border-color: #ff94a0;
   background: linear-gradient(180deg, rgba(235, 32, 58, 0.98) 0%, rgba(138, 12, 32, 1) 100%);

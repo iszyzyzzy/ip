@@ -41,7 +41,8 @@ export class DemoSession {
   records: ActionRecord[] = examples().map(action => ({ action, deleted: false, revision: '1' }))
   private audio?: AudioContext
   private revision = 1
-  private ai = { url: 'http://localhost:8000/v1/chat/completions', model: 'demo', prompt: '请简短介绍展厅。', tts: 'local', wake_word: '你好机器人', has_key: false }
+  private ai = { url: 'http://localhost:8000/v1/chat/completions', model: 'demo', prompt: '请简短介绍展厅。', tts: 'local', wake_word: '你好机器人', has_key: false,
+    speakers: 4, voices: { local: '', xfyun: 'xiaoyan', deepseek: 'stella', doubao: 'multi_female_tuanzi_v3_uranus_bigtts' } }
   private state: RobotState = {
     revision: '0', config_revision: '1', applied_config_revision: '1', simulated: true,
     audio: { volume: 35 }, stopped: false, latched: false, owner: '离线演示', lease_remaining_ms: 0, teaching_mask: 0, action: '', fault: '',

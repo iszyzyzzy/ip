@@ -88,12 +88,12 @@ function onStopClick() {
 
             <button
               class="dv-btn dv-btn-danger stop-btn"
-              :class="{ 'pulse-danger': wan.online.value }"
+              :class="{ 'pulse-danger': wan.online.value && !latched, 'stop-latched': latched }"
               :disabled="!wan.online.value"
               title="空格键也可触发急停"
               @click="onStopClick"
             >
-              <OctagonX :size="20" /> 急停
+              <OctagonX :size="20" /> {{ latched ? '已急停' : '急停' }}
             </button>
           </div>
         </div>
@@ -360,6 +360,11 @@ function onStopClick() {
   flex: 1;
   font-size: 16px;
   letter-spacing: 0.12em;
+}
+.stop-btn.stop-latched {
+  padding-inline: 4px;
+  letter-spacing: normal;
+  white-space: nowrap;
 }
 
 .sub-col {

@@ -31,11 +31,18 @@ def after_keyword(text, keyword):
         return text[match.end():].lstrip(" ，,。！？!?、：:")
 
 
-async def listen(keyword, busy, new_stream, decode, respond, acknowledge):
+async def listen(get_keyword, busy, new_stream, decode, respond, acknowledge):
+    keyword = ""
     waiting = False
     armed_until = 0
     threshold = float(os.getenv("VOICE_WAKE_RMS", "0.009"))
     while True:
+        if keyword != get_keyword():
+            keyword = get_keyword()
+            armed_until = 0
+        if not keyword:
+            await asyncio.sleep(0.5)
+            continue
         device = capture_device()
         if not device:
             if not waiting:
@@ -56,6 +63,8 @@ async def listen(keyword, busy, new_stream, decode, respond, acknowledge):
             quiet = 0
             while True:
                 raw = await asyncio.wait_for(proc.stdout.readexactly(3200), 4)
+                if keyword != get_keyword():
+                    break
                 if busy():
                     stream = None
                     lead.clear()
@@ -84,6 +93,8 @@ async def listen(keyword, busy, new_stream, decode, respond, acknowledge):
                     continue
                 stream = None
                 quiet = 0
+                if keyword != get_keyword():
+                    break
                 if not text or busy():
                     continue
                 question = after_keyword(text, keyword)

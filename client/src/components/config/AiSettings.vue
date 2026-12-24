@@ -3,7 +3,8 @@ import { ref, watch } from 'vue'
 import { useWanClient } from '@/lib/wan-client'
 
 const wan = useWanClient()
-const settings = ref({ url: '', model: '', prompt: '', tts: 'xfyun', wake_word: '', has_key: false })
+const settings = ref({ url: '', model: '', prompt: '', tts: 'xfyun', wake_word: '', has_key: false,
+  voices: {} as Record<string, string>, speakers: 0 })
 const savedUrl = ref('')
 const key = ref('')
 const clearKey = ref(false)
@@ -47,12 +48,27 @@ watch(() => wan.online.value, online => {
         <input class="dv-input mono" type="url" required v-model.trim="settings.url" placeholder="https://服务地址/v1/chat/completions" />
       </label>
       <label>模型名称<input required class="dv-input" v-model.trim="settings.model" placeholder="模型或知识库应用 ID" /></label>
-      <label>现场回答音色来源
+      <label>语音合成服务
         <select class="dv-select" v-model="settings.tts">
           <option value="local">车载本地</option><option value="xfyun">讯飞</option>
           <option value="doubao">豆包 TTS 3.0</option><option value="deepseek">DeepSeek</option>
         </select>
       </label>
+      <template v-if="settings.voices">
+        <label v-if="settings.tts === 'local'">本地音色
+          <select class="dv-select" v-model="settings.voices.local">
+            <option value="">自动 · 中文优先使用 Paddle</option>
+            <option v-for="n in settings.speakers" :key="n" :value="String(n - 1)">Kokoro · {{ n - 1 }}</option>
+          </select>
+        </label>
+        <label v-else>音色 ID
+          <input class="dv-input mono" required maxlength="128" v-model.trim="settings.voices[settings.tts]" />
+        </label>
+        <label>唤醒词 · 留空关闭车载唤醒
+          <input class="dv-input" maxlength="32" v-model.trim="settings.wake_word" placeholder="例如：你好机器人" />
+        </label>
+      </template>
+      <p v-else>更新车端语音服务后可修改音色和唤醒词。</p>
       <label v-if="!wan.demo.value">接口密钥<input v-model="key" class="dv-input" type="password" autocomplete="new-password"
         :placeholder="settings.has_key && savedUrl === settings.url ? '留空保留原密钥' : '无鉴权服务可留空'" /></label>
       <label v-if="!wan.demo.value" class="clear"><input type="checkbox" v-model="clearKey" :disabled="!!key || !settings.has_key" />移除保存的密钥</label>
@@ -60,7 +76,6 @@ watch(() => wan.online.value, online => {
     </fieldset>
     <div class="actions">
       <button class="dv-btn dv-btn-ok" :disabled="!loaded || !wan.controlling.value || busy">{{ wan.demo.value ? '保存演示设置' : '保存到车端' }}</button>
-      <span v-if="loaded">{{ settings.wake_word ? '唤醒词：' + settings.wake_word : '车端未启用唤醒' }}</span>
       <span role="status">{{ msg }}</span>
     </div>
   </form>

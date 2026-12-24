@@ -4,6 +4,7 @@ import { FileAudio, Upload } from 'lucide-vue-next'
 import { useWanClient } from '@/lib/wan-client'
 import SpeakerPanel from '../dashboard/SpeakerPanel.vue'
 import MicMeter from './MicMeter.vue'
+import { prepareAudio } from '@/lib/audio-convert'
 
 const wan = useWanClient()
 const picker = ref<HTMLInputElement>()
@@ -41,12 +42,14 @@ async function change(op: 'rename' | 'delete', name: string) {
 
 function upload() {
   const input = picker.value!
-  const file = input.files?.[0]
+  const source = input.files?.[0]
   input.value = ''
-  if (!file) return
+  if (!source) return
   void run(async () => {
-    if (!file.size || file.size > 32 * 1024 * 1024) throw new Error('请选择不超过 32 MiB 的非空 WAV 文件')
-    const name = file.name.replace(/\.wav$/i, '')
+    const name = source.name.replace(/\.[^.]+$/, '').trim()
+    if (wan.sounds.value.includes(name)) throw new Error('音库已有同名文件，请先重命名')
+    status.value = '正在本地转换 · ' + source.name
+    const file = await prepareAudio(source)
     const upload_id = crypto.randomUUID()
     for (let offset = 0; offset < file.size; offset += chunk) {
       const part = new Uint8Array(await file.slice(offset,offset + chunk).arrayBuffer())
@@ -88,13 +91,13 @@ async function download(name: string) {
         <strong>机载音库 · {{ wan.online.value ? wan.sounds.value.length : '—' }}</strong>
         <span class="grow" />
         <button class="dv-btn" :disabled="locked" @click="wan.loadSounds()">刷新</button>
-        <input ref="picker" hidden type="file" accept=".wav" @change="upload" />
-        <button class="dv-btn dv-btn-primary" :disabled="locked" @click="picker?.click()"><Upload :size="14"/> 上传 WAV</button>
+        <input ref="picker" hidden type="file" accept="audio/*,.mp3,.flac,.wav,.ogg,.m4a,.aac,.opus" @change="upload" />
+        <button class="dv-btn dv-btn-primary" :disabled="locked" @click="picker?.click()"><Upload :size="14"/> 上传音频</button>
       </div>
-      <div class="meta" role="status">{{ status || '16 位 PCM · 单声道或双声道 · 每个文件最多 32 MiB' }}</div>
+      <div class="meta" role="status">{{ status || 'MP3、FLAC、WAV 等自动转为 PCM16 WAV · 单声道或双声道 · 转换前后均限 32 MiB' }}</div>
       <div class="player"><SpeakerPanel /></div>
       <p v-if="!wan.online.value">连接车辆后可管理机载音频。</p>
-      <p v-else-if="!wan.sounds.value.length">音库为空，上传 WAV 后即可播放。</p>
+      <p v-else-if="!wan.sounds.value.length">音库为空，上传音频后即可播放。</p>
       <div v-for="name in wan.online.value ? wan.sounds.value : []" :key="name" class="row item">
         <FileAudio :size="16"/>
         <template v-if="editing === name">

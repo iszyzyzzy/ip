@@ -3,10 +3,14 @@ use anyhow::{Result, anyhow};
 use serde_json::Value;
 
 struct FaultyDevices {
+    emergency: Arc<AtomicBool>,
     fail_apply: Arc<AtomicBool>,
 }
 
 impl Devices for FaultyDevices {
+    fn chassis_estop(&self) -> bool { self.emergency.load(Ordering::SeqCst) }
+    fn clear_chassis_estop(&mut self) -> Result<()> { Ok(()) }
+    fn parked_after_reset(&self) -> bool { !self.chassis_estop() }
     fn begin(&mut self) -> Result<()> {
         Ok(())
     }
@@ -110,11 +114,39 @@ async fn release_and_expiry_park_without_disabling_neck() {
 }
 
 #[tokio::test]
+async fn hardware_stop_requires_manual_clear_and_new_feedback() {
+    let mut e = new_test_engine();
+    let emergency = Arc::new(AtomicBool::new(false));
+    e.devices = Some(Box::new(FaultyDevices {
+        emergency: emergency.clone(), fail_apply: Default::default(),
+    }));
+    let mut r = pb::AcquireRequest { owner: "测试".into(), ttl_ms: 1000, clear_latch: false };
+    e.process(Op::Acquire(r.clone())).unwrap();
+    emergency.store(true, Ordering::SeqCst);
+    e.next_poll = Instant::now();
+    e.tick();
+    assert!(e.latched && e.lease.is_none());
+    assert!(e.process(Op::Acquire(r.clone())).is_err());
+    r.clear_latch = true;
+    let Reply::Clearing(rev) = e.process(Op::Acquire(r.clone())).unwrap() else { panic!() };
+    assert!(e.process(Op::FinishUnlock(r.clone(), rev)).is_err());
+    emergency.store(false, Ordering::SeqCst);
+    e.process(Op::Stop(pb::StopRequest { latch: true })).unwrap();
+    assert!(e.process(Op::FinishUnlock(r.clone(), rev)).is_err());
+    emergency.store(true, Ordering::SeqCst);
+    let Reply::Clearing(rev) = e.process(Op::Acquire(r.clone())).unwrap() else { panic!() };
+    emergency.store(false, Ordering::SeqCst);
+    assert!(matches!(e.process(Op::FinishUnlock(r, rev)), Ok(Reply::Lease(_))));
+    assert!(e.stopped && e.chassis.is_none());
+}
+
+#[tokio::test]
 async fn clear_latch_recovers_after_io_fault() {
     let mut e = new_test_engine();
     let fail = Arc::new(AtomicBool::new(true));
     e.devices = Some(Box::new(FaultyDevices {
         fail_apply: fail.clone(),
+        emergency: Default::default(),
     }));
 
     let Reply::Lease(lease) = e

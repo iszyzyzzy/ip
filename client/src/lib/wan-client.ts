@@ -620,6 +620,7 @@ async function connect(retry = false) {
       const previousAction = state.value?.action
       snapshot.value = snap
       state.value = snap.state ?? null
+      if (snap.state?.latched && epoch.value && Date.now() > epochGraceUntil) clearLeaseState()
       backendError.value = snap.error ?? null
       lastStateAt.value = Date.now()
       if (snap.state?.latched || snap.state?.fault || (previousAction && !snap.state?.action)) {
@@ -760,6 +761,8 @@ async function disconnect() {
 
 async function acquire(auto = false) {
   if (epoch.value || leaseBusy.value) return
+  if (!auto && (state.value?.devices.chassis?.system?.fault_bits & 0x80) &&
+      !window.confirm('请确认两侧硬件急停均已旋起、周围安全。清除底盘急停并在驻车状态下解锁控制？')) return
   leaseBusy.value = true
   if (!auto) errorMessage.value = ''
   try {

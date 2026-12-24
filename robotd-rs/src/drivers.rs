@@ -15,6 +15,11 @@ use std::{
 use tonic::transport::{Channel, Endpoint};
 
 pub trait Devices: Send {
+    fn chassis_estop(&self) -> bool { false }
+    fn clear_chassis_estop(&mut self) -> Result<()> {
+        anyhow::bail!("当前设备不支持清除底盘急停")
+    }
+    fn parked_after_reset(&self) -> bool { false }
     fn begin(&mut self) -> Result<()>;
     fn apply(&mut self, t: &pb::Targets) -> Result<()>;
     fn teach(&mut self, index: usize, free: bool) -> Result<()>;
@@ -924,6 +929,29 @@ impl Devices for Hardware {
         // 采集必须等卸力后的新位置，不能沿用松手前的反馈。
         self.state[ARM_NAMES[i]] = json!({"online":true});
         Ok(())
+    }
+    fn chassis_estop(&self) -> bool {
+        self.state["chassis"]["system"]["fault_bits"].as_u64().unwrap_or(0) & 0x80 != 0
+    }
+    fn clear_chassis_estop(&mut self) -> Result<()> {
+        let sys = &self.state["chassis"]["system"];
+        anyhow::ensure!(self.channel_ready[0] && self.chassis_owner == ChassisOwner::Host
+            && sys["control_mode"] == 1 && self.times.get("system").is_some_and(|t|
+                t.elapsed() < Duration::from_millis(self.cfg.chassis.feedback_timeout_ms)),
+            "需底盘指令模式且系统反馈正常");
+        // 0x441/00 会清除全部非严重故障，不能顺带清掉其他报警。
+        anyhow::ensure!(sys["fault_bits"] == 0x80, "存在其他底盘故障，拒绝清错");
+        self.can(0x111, &[0; 8])?;
+        self.can(0x441, &[0])?;
+        self.times.remove("system");
+        self.requested_mode = None;
+        self.drive_chassis(&pb::ChassisTarget {
+            mode: pb::ChassisMode::Park as i32,
+            ..Default::default()
+        })
+    }
+    fn parked_after_reset(&self) -> bool {
+        self.requested_mode == Some(pb::ChassisMode::Park as i32) && self.chassis_ready()
     }
     fn begin(&mut self) -> Result<()> {
         if self.chassis_owner == ChassisOwner::AwaitAcquire && self.can_return() {
