@@ -83,6 +83,10 @@ impl CaptureSettings {
         }
     }
     pub fn rate(&self, wired: bool) -> u32 {
+        if self.bitrate_kbps == 0 && self.codec == VideoCodec::H264 && self.size == "1280x720" {
+            // 维护口会把 15 帧升到 30 帧，不能再把同一份预算分给两倍的帧。
+            return if wired { 3600 } else { 120 * self.fps.max(15) };
+        }
         let base = match (self.bitrate_kbps, self.size.as_str()) {
             (0, "1920x1080") => 2400,
             (0, "1280x720") => 1200,
@@ -169,7 +173,8 @@ async fn capture(
     // 限制关键帧突发，避免蜂窝上行排队；编码前先丢弃不需要的采集帧。
     let kbps = settings.rate(wired);
     let rate = format!("{kbps}k");
-    let buffer = format!("{}k", kbps / 5);
+    // 给周期性 IDR 留出余量，避免 x264 在关键帧后骤降画质。
+    let buffer = format!("{}k", if settings.codec == VideoCodec::H264 { kbps / 3 } else { kbps / 5 });
     // 维护口保留相机原始时间间隔，弱光降帧时不能按恒定 30 Hz 推进播放时钟。
     let time_base = if wired { "1:1000".to_string() } else { format!("1:{}", settings.fps) };
     command.args(["-i", source, "-an", "-vf", &filter, "-fps_mode", "passthrough",
@@ -181,7 +186,7 @@ async fn capture(
             // Annex B 不带帧长。读取同一编码包的长度，避免等下一个 AUD 才发出本帧。
             command.args(["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
                 "-profile:v", "baseline", "-level:v", "3.1", "-bf", "0",
-                "-x264-params", "repeat-headers=1:scenecut=0",
+                "-x264-params", "repeat-headers=1:scenecut=0:ipratio=1.1",
                 "-stats_mux_pre", "pipe:2", "-stats_mux_pre_fmt", "{pts}:{size}", "-f", "h264"])
                 .stderr(Stdio::piped());
         }
@@ -525,6 +530,10 @@ mod tests {
             r#"{"size":"1280x720","fps":15,"mic":"configured"}"#).unwrap();
         assert_eq!(s.codec, VideoCodec::Vp8);
         assert_eq!((s.rate(false), s.rate(true)), (1200, 2400));
+        s.codec = VideoCodec::H264;
+        assert_eq!((s.rate(false), s.rate(true)), (1800, 3600));
+        s.fps = 30;
+        assert_eq!(s.rate(false), 3600);
         s.bitrate_kbps = 1800;
         assert_eq!((s.rate(false), s.rate(true)), (1800, 3600));
     }

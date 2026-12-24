@@ -1,3 +1,5 @@
+#[path = "robot_link/standby.rs"]
+mod standby;
 #[path = "robot_link/voice_channel.rs"]
 mod voice_channel;
 #[path = "robot_link/rescue.rs"]
@@ -72,6 +74,11 @@ type ChannelRequest = (Arc<RTCDataChannel>, Value, u64);
 
 struct Session {
     sid: String,
+    standby: Option<standby::Link>,
+    attach: standby::Attach,
+    frames: watch::Receiver<Arc<webrtc::media::Sample>>,
+    codec: media::VideoCodec,
+    ended: mpsc::Sender<String>,
     pc: Arc<RTCPeerConnection>,
     control: Arc<Control>,
     talk: Arc<AsyncMutex<Talk>>,
@@ -164,8 +171,10 @@ async fn push_state(
     video: watch::Receiver<&'static str>,
     mic: watch::Receiver<&'static str>,
     talk: watch::Receiver<Value>,
+    active: standby::Gate,
 ) {
-    let mut seq = 0;
+    // 两条路上的迟到状态不能覆盖较新反馈。
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let mut timer = tokio::time::interval(Duration::from_millis(100));
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -173,15 +182,15 @@ async fn push_state(
         if channel.ready_state() == RTCDataChannelState::Closed {
             return;
         }
-        if channel.ready_state() != RTCDataChannelState::Open
+        if !standby::enabled(&active) || channel.ready_state() != RTCDataChannelState::Open
             || channel.buffered_amount().await != 0
         {
             continue;
         }
         let state = control.robot.call("get_state", json!({})).await;
         let (epoch, dropped) = control.snapshot();
-        seq += 1;
-        let mut message = json!({"nav":control.nav.snapshot(),"arm_stream":control.arm_status(),"seq":seq,"epoch":epoch,"dropped_drive":dropped,
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed) + 1;
+        let mut message = json!({"dual":cfg!(target_os="linux"),"nav":control.nav.snapshot(),"arm_stream":control.arm_status(),"seq":seq,"epoch":epoch,"dropped_drive":dropped,
             "video":*video.borrow(),"mic":*mic.borrow(),"talk":talk.borrow().clone()});
         match state {
             Ok(state) => message["state"] = state,
@@ -210,6 +219,45 @@ async fn maintenance_link(pc: &RTCPeerConnection) -> bool {
     wired
 }
 
+fn peer_api(codec: media::VideoCodec, settings: webrtc::api::setting_engine::SettingEngine) -> Result<webrtc::api::API> {
+    let mut m = MediaEngine::default();
+    m.register_codec(
+        webrtc::rtp_transceiver::rtp_codec::RTCRtpCodecParameters {
+            capability: RTCRtpCodecCapability {
+                mime_type: "audio/opus".into(),
+                clock_rate: 48_000,
+                channels: 2,
+                sdp_fmtp_line: "minptime=10;useinbandfec=1".into(),
+                ..Default::default()
+            },
+            payload_type: 111,
+            ..Default::default()
+        },
+        RTPCodecType::Audio,
+    )?;
+    m.register_codec(
+        webrtc::rtp_transceiver::rtp_codec::RTCRtpCodecParameters {
+            capability: codec.capability(),
+            payload_type: 96,
+            ..Default::default()
+        },
+        RTPCodecType::Video,
+    )?;
+    m.register_header_extension(
+        webrtc::rtp_transceiver::rtp_codec::RTCRtpHeaderExtensionCapability {
+            uri: "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay".into(),
+        },
+        RTPCodecType::Video,
+        None,
+    )?;
+    let registry = register_default_interceptors(Registry::new(), &mut m)?;
+    Ok(APIBuilder::new()
+        .with_setting_engine(settings)
+        .with_media_engine(m)
+        .with_interceptor_registry(registry)
+        .build())
+}
+
 impl Session {
     async fn new(
         sid: String,
@@ -220,41 +268,7 @@ impl Session {
         gamepad: Arc<Gamepad>,
     ) -> Result<Self> {
         let capture = media::CaptureSettings::load()?;
-        let mut m = MediaEngine::default();
-        m.register_codec(
-            webrtc::rtp_transceiver::rtp_codec::RTCRtpCodecParameters {
-                capability: RTCRtpCodecCapability {
-                    mime_type: "audio/opus".into(),
-                    clock_rate: 48_000,
-                    channels: 2,
-                    sdp_fmtp_line: "minptime=10;useinbandfec=1".into(),
-                    ..Default::default()
-                },
-                payload_type: 111,
-                ..Default::default()
-            },
-            RTPCodecType::Audio,
-        )?;
-        m.register_codec(
-            webrtc::rtp_transceiver::rtp_codec::RTCRtpCodecParameters {
-                capability: capture.codec.capability(),
-                payload_type: 96,
-                ..Default::default()
-            },
-            RTPCodecType::Video,
-        )?;
-        m.register_header_extension(
-            webrtc::rtp_transceiver::rtp_codec::RTCRtpHeaderExtensionCapability {
-                uri: "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay".into(),
-            },
-            RTPCodecType::Video,
-            None,
-        )?;
-        let registry = register_default_interceptors(Registry::new(), &mut m)?;
-        let api = APIBuilder::new()
-            .with_media_engine(m)
-            .with_interceptor_registry(registry)
-            .build();
+        let api = peer_api(capture.codec, Default::default())?;
         let ice_servers = servers
             .as_array()
             .context("ice_servers 必须为数组")?
@@ -393,6 +407,8 @@ impl Session {
             }));
             tasks.push(tokio::spawn(media::send_audio(track, rx)));
         }
+        let (frames, frame_rx) = watch::channel(Default::default());
+        let codec = capture.codec;
         if let Some(source) = &args.camera {
             let track = Arc::new(TrackLocalStaticSample::new(
                 capture.codec.capability(),
@@ -436,15 +452,17 @@ impl Session {
                     eprintln!("图传：{:?} {}，{} FPS，{} kbps，维护口加速={wired}",
                         settings.codec, settings.size, settings.fps, settings.rate(wired));
                     video_state.send_replace("starting");
-                    let (frames, rx) = watch::channel(Default::default());
+                    let rx = frames.subscribe();
                     let camera = media::camera(&args.ffmpeg, &args.camera_format, &source,
-                        settings, wired, frames, video_state.clone());
+                        settings, wired, frames.clone(), video_state.clone());
                     let send = media::send_video(track.clone(), rx);
                     tokio::pin!(camera, send);
+                    let mut primary_done = false;
                     loop {
                         tokio::select! {
                             _ = &mut camera => return,
-                            _ = &mut send => return,
+                            // 主路发送失败时，采集仍需供给备用链路。
+                            _ = &mut send, if !primary_done => primary_done = true,
                             result = path.changed(), if auto => {
                                 if result.is_err() { return; }
                                 let next = maintenance_link(&video_pc).await;
@@ -476,78 +494,94 @@ impl Session {
             })
         }));
         let ctrl = control.clone();
-        pc.on_data_channel(Box::new(move |channel| {
-            let control = ctrl.clone();
-            let rpc = rpc.clone();
-            let bulk = bulk.clone();
-            let stop = stop.clone();
-            let video = video_rx.clone();
-            let mic = mic_rx.clone();
-            let talk = talk_state.clone();
-            Box::pin(async move {
-                let label = channel.label();
-                if label == "ssh.v1" {
-                    rescue::attach(channel);
-                    return;
-                }
-                if label == "voice.v1" {
-                    voice_channel::attach(channel, control.robot.clone()).await;
-                    return;
-                }
-                if label == "state.v1" {
-                    tokio::spawn(push_state(control, channel, video, mic, talk));
-                    return;
-                }
-                if !matches!(label, "arm.v1" | "drive.v1" | "stop.v1" | "rpc.v1") {
-                    return;
-                }
-                let weak = Arc::downgrade(&channel);
-                channel.on_message(Box::new(move |message| {
-                    let weak = weak.clone();
-                    let control = control.clone();
-                    let rpc = rpc.clone();
-                    let bulk = bulk.clone();
-                    let stop = stop.clone();
-                    Box::pin(async move {
-                        if !message.is_string || message.data.len() > 60_000 {
-                            return;
-                        }
-                        let Ok(msg) = serde_json::from_slice::<Value>(&message.data) else {
-                            return;
-                        };
-                        if !msg.is_object() {
-                            return;
-                        }
-                        let Some(channel) = weak.upgrade() else {
-                            return;
-                        };
-                        match channel.label() {
-                            "drive.v1" => control.offer_drive(msg),
-                            "arm.v1" => control.offer_arms(msg),
-                            "stop.v1" => {
-                                let _ = stop.try_send((channel, msg, control.generation()));
+        let attach: standby::Attach = Arc::new(move |pc, gate| {
+            let ctrl = ctrl.clone();
+            let (rpc, bulk, stop) = (rpc.clone(), bulk.clone(), stop.clone());
+            let (video_rx, mic_rx, talk_state) = (video_rx.clone(), mic_rx.clone(), talk_state.clone());
+            pc.on_data_channel(Box::new(move |channel| {
+                let gate = gate.clone();
+                let control = ctrl.clone();
+                let rpc = rpc.clone();
+                let bulk = bulk.clone();
+                let stop = stop.clone();
+                let video = video_rx.clone();
+                let mic = mic_rx.clone();
+                let talk = talk_state.clone();
+                Box::pin(async move {
+                    let label = channel.label();
+                    if label == "pulse.v1" {
+                        standby::pulse(channel, gate);
+                        return;
+                    }
+                    if label == "ssh.v1" {
+                        rescue::attach(channel);
+                        return;
+                    }
+                    if label == "voice.v1" {
+                        voice_channel::attach(channel, control.robot.clone()).await;
+                        return;
+                    }
+                    if label == "state.v1" {
+                        tokio::spawn(push_state(control, channel, video, mic, talk, gate));
+                        return;
+                    }
+                    if !matches!(label, "arm.v1" | "drive.v1" | "stop.v1" | "rpc.v1") {
+                        return;
+                    }
+                    let weak = Arc::downgrade(&channel);
+                    channel.on_message(Box::new(move |message| {
+                        let weak = weak.clone();
+                        let control = control.clone();
+                        let rpc = rpc.clone();
+                        let bulk = bulk.clone();
+                        let stop = stop.clone();
+                        Box::pin(async move {
+                            if !message.is_string || message.data.len() > 60_000 {
+                                return;
                             }
-                            _ => {
-                                let queue = if msg["method"] == "nav_query"
-                                    && matches!(msg["params"]["op"].as_str(), Some("export" | "upload" | "walls" | "routes" | "roads" | "laser" | "image" | "live_image"))
-                                { &bulk } else { &rpc };
-                                if let Err(e) = queue.try_send((channel, msg, control.generation())) {
-                                    let (channel, msg, _) = e.into_inner();
-                                    let _ = channel
-                                        .send_text(answer(
-                                            &msg["id"],
-                                            Err(ApiError::new("BUSY", "命令队列已满")),
-                                        ))
-                                        .await;
+                            let Ok(msg) = serde_json::from_slice::<Value>(&message.data) else {
+                                return;
+                            };
+                            if !msg.is_object() {
+                                return;
+                            }
+                            let Some(channel) = weak.upgrade() else {
+                                return;
+                            };
+                            match channel.label() {
+                                "drive.v1" => control.offer_drive(msg),
+                                "arm.v1" => control.offer_arms(msg),
+                                "stop.v1" => {
+                                    let _ = stop.try_send((channel, msg, control.generation()));
+                                }
+                                _ => {
+                                    let queue = if msg["method"] == "nav_query"
+                                        && matches!(msg["params"]["op"].as_str(), Some("export" | "upload" | "walls" | "routes" | "roads" | "laser" | "image" | "live_image"))
+                                    { &bulk } else { &rpc };
+                                    if let Err(e) = queue.try_send((channel, msg, control.generation())) {
+                                        let (channel, msg, _) = e.into_inner();
+                                        let _ = channel
+                                            .send_text(answer(
+                                                &msg["id"],
+                                                Err(ApiError::new("BUSY", "命令队列已满")),
+                                            ))
+                                            .await;
+                                    }
                                 }
                             }
-                        }
-                    })
-                }));
-            })
-        }));
+                        })
+                    }));
+                })
+            }));
+        });
+        attach(&pc, None);
         Ok(Self {
             sid,
+            standby: None,
+            frames: frame_rx,
+            codec,
+            ended,
+            attach,
             pc,
             tasks,
             control,
@@ -594,7 +628,13 @@ impl Session {
         Ok(json!({"type":"answer","sid":self.sid,"sdp":response.sdp}))
     }
 
+    fn disconnected(&self) -> bool {
+        matches!(self.pc.connection_state(), RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed)
+            && !self.standby.as_ref().is_some_and(|b| b.pc.connection_state() == RTCPeerConnectionState::Connected)
+    }
+
     async fn close(self) {
+        if let Some(b) = self.standby { b.close().await; }
         for task in &self.tasks {
             task.abort();
         }
@@ -642,7 +682,7 @@ async fn connection(
             let msg = tokio::select! {
                 _ = quit.changed() => break,
                 Some(sid) = closed.recv() => {
-                    if session.as_ref().is_some_and(|s| s.sid == sid) {
+                    if session.as_ref().is_some_and(|s| s.sid == sid && s.disconnected()) {
                         session.take().unwrap().close().await;
                         ws.send(Message::Text(json!({"type":"session.close","sid":sid}).to_string().into())).await?;
                     }
@@ -670,8 +710,11 @@ async fn connection(
                     session.take().unwrap().close().await;
                 }
                 Some(kind @ ("offer" | "ice")) if session.as_ref().is_some_and(|s| s.sid == sid) => {
-                    let s = session.as_ref().unwrap();
-                    if kind == "offer" {
+                    let s = session.as_mut().unwrap();
+                    if kind == "offer" && msg["sdp"]["standby"].is_string() {
+                        let reply = s.standby_answer(&msg["sdp"]).await;
+                        ws.send(Message::Text(reply.to_string().into())).await?;
+                    } else if kind == "offer" {
                         let sdp = msg["sdp"].as_str().context("缺少 offer SDP")?;
                         let response = tokio::time::timeout(Duration::from_secs(30), s.negotiate(sdp)).await??;
                         ws.send(Message::Text(response.to_string().into())).await?;
@@ -733,7 +776,7 @@ async fn main() -> Result<()> {
                     _ = quit.changed() => break,
                     _ = &mut retry => break,
                     Some(sid) = closed.recv() => {
-                        if session.as_ref().is_some_and(|s| s.sid == sid) {
+                        if session.as_ref().is_some_and(|s| s.sid == sid && s.disconnected()) {
                             session.take().unwrap().close().await;
                         }
                     }

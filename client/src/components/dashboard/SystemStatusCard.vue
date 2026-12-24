@@ -88,7 +88,9 @@ const rows = computed(() => {
     {
       label: '网络链路',
       value: wan.online.value
-        ? `${outlet} · ${stats.candidateType === 'relay' ? '中继' : stats.candidateType === 'direct' ? '直连' : '协商中'} · ${stats.rttMs != null ? stats.rttMs + ' ms' : '测速中'}`
+        ? [wan.dualStatus.value ? (wan.dualStatus.value.startsWith('4G') ? 'Wi-Fi' : '4G') : outlet,
+          wan.dualStatus.value || (stats.candidateType === 'relay' ? '中继' : stats.candidateType === 'direct' ? '直连' : '协商中'),
+          stats.rttMs != null ? stats.rttMs + ' ms' : '测速中'].join(' · ')
         : wan.reconnecting.value ? '正在重连…' : '离线',
       tone: wan.online.value ? 'ok' : 'dim',
     },

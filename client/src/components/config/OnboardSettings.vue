@@ -5,7 +5,7 @@ const wan = useWanClient()
 const size = ref('640x480'), fps = ref(15), mic = ref('configured')
 const codecs = [
   { id: 'vp8', label: 'VP8', hint: '原编码。弱 4G 先用原码率，画面稳定后再逐档提高。' },
-  { id: 'h264', label: 'H.264', hint: '低延迟 x264，最高 720p。建议先试 1.8 Mbps。' },
+  { id: 'h264', label: 'H.264', hint: '低延迟 x264，最高 720p。自动码率随 720p 帧率提高，弱网建议先用 15 FPS。' },
   { id: 'vp9', label: 'VP9', hint: '更侧重压缩效率，车端负荷较高。建议先试 15 FPS。' },
 ] as const
 type Codec = typeof codecs[number]['id']
@@ -17,9 +17,10 @@ function supported(id: Codec) {
   return decoders.some(c => c.mimeType.toLowerCase() === 'video/' + id &&
     (id !== 'h264' || (/packetization-mode=1/.test(c.sdpFmtpLine ?? '') && /profile-level-id=42/i.test(c.sdpFmtpLine ?? ''))))
 }
-const rate = computed(() => bitrate.value || ({
+const rate = computed(() => bitrate.value || (codec.value === 'h264' && size.value === '1280x720'
+  ? 120 * Math.max(fps.value, 15) : ({
   '640x480': 480, '800x600': 720, '1280x720': 1200, '1920x1080': 2400,
-}[size.value] ?? 480))
+}[size.value] ?? 480)))
 const boost = computed(() => size.value === '1280x720' && fps.value === 15)
 const invalid = computed(() => codec.value === 'h264' && size.value === '1920x1080')
 function mbps(kbps: number) { return (kbps / 1000) + ' Mbps' }
@@ -92,7 +93,7 @@ async function saveNet() {
       <p>{{ codecs.find(c => c.id === codec)?.hint }}</p>
       <label>目标码率
         <select v-model.number="bitrate" class="dv-input" @change="mediaMsg = ''">
-          <option :value="0">原档 · 随分辨率</option>
+          <option :value="0">自动码率</option>
           <option v-for="n in [480,720,1200,1500,1800,2400,3000,4000,6000]" :key="n" :value="n">{{ mbps(n) }}</option>
         </select>
       </label>

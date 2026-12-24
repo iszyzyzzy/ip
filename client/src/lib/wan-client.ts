@@ -1,5 +1,6 @@
 import { computed, readonly, ref, shallowRef, watch } from 'vue'
 import { DemoSession } from './demo'
+import { Standby, dualStatus } from './standby'
 import { previewAction, previewDrive, previewTargets, stopPreview } from './command-pose'
 import { clientConfig, loadClientConfig } from './settings'
 import {
@@ -84,6 +85,7 @@ const rtcStats = ref<RtcStatsSummary>({
 })
 
 let pc: RTCPeerConnection | null = null
+let standby: Standby | undefined
 let localAudioStream: MediaStream | null = null
 let localAudioTrack: MediaStreamTrack | null = null
 let rpcChannel: RTCDataChannel | null = null
@@ -169,6 +171,10 @@ function ensureSignalBridge() {
     const type = msg.type
     if (!activeSid.value || msg.sid !== activeSid.value) return
     if (type === 'answer' && pc) {
+      if (msg.sdp && typeof msg.sdp === 'object' && 'standby' in msg.sdp) {
+        await standby?.answer(msg.sdp)
+        return
+      }
       try {
         await pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp })
       } catch (err) {
@@ -243,6 +249,8 @@ function clearLeaseState() {
 }
 
 function teardownRtc(reason = '已断开连接') {
+  standby?.close()
+  standby = undefined
   stopPreview(true)
   clearTimeout(pathTimer)
   ++talkGeneration
@@ -337,6 +345,7 @@ function startStatsPolling(gen: number) {
   prevStatsTime = 0
   prevFramesDecoded = 0
   let lastBuffer: { delay: number, frames: number } | undefined
+  let lastPeer: RTCPeerConnection | undefined
   let liveSince = 0
   let reading = false
 
@@ -366,7 +375,13 @@ function startStatsPolling(gen: number) {
     if (reading) return checkVideo()
     reading = true
     try {
-      const report = await pc.getStats()
+      const source = standby?.videoPeer() ?? pc
+      if (lastPeer !== source) {
+        lastPeer = source
+        prevStatsTime = prevFramesDecoded = 0
+        lastBuffer = undefined
+      }
+      const report = await source.getStats()
       if (gen !== sessionGen || !keepSession) return
       let rttMs: number | null = null
       let candidateType = '—'
@@ -402,6 +417,7 @@ function startStatsPolling(gen: number) {
           if (typeof stat.frameHeight === 'number') videoHeight = stat.frameHeight
           if (typeof stat.framesDecoded === 'number' && stat.framesDecoded !== prevFramesDecoded) {
             prevFramesDecoded = stat.framesDecoded
+            if (source === pc) standby?.mainFrame()
             lastVideoFrameAt.value = Date.now()
           }
           if (typeof stat.bytesReceived === 'number' && typeof stat.timestamp === 'number') {
@@ -451,7 +467,7 @@ async function rpc<T = any>(
     demo.sync()
     return result
   }
-  const ch = channelOverride ?? rpcChannel
+  const ch = channelOverride ?? standby?.channel('rpc', rpcChannel) ?? rpcChannel
   if (!ch || ch.readyState !== 'open') {
     throw new Error('控制通道未就绪')
   }
@@ -605,12 +621,13 @@ async function connect(retry = false) {
     }
     rpcChannel.onmessage = e => handleChannelMessage(e.data)
     rpcChannel.onclose = () => {
-      if (gen === sessionGen) rpcOpen.value = false
-      if (gen === sessionGen && keepSession) lostPath('遥控通道已断开')
+      if (gen !== sessionGen || standby?.available()) return
+      rpcOpen.value = false
+      if (keepSession) lostPath('遥控通道已断开')
     }
     stopChannel.onmessage = e => handleChannelMessage(e.data)
 
-    stateChannel.onmessage = e => {
+    const readState = (e: MessageEvent) => {
       if (gen !== sessionGen) return
       let snap: StateSnapshot
       try {
@@ -620,6 +637,7 @@ async function connect(retry = false) {
       }
       if (typeof snap.seq !== 'number' || snap.seq <= lastStateSeq) return
       lastStateSeq = snap.seq
+      if (snap.dual) standby?.start()
       const oldConfigRev = state.value?.config_revision
       const previousAction = state.value?.action
       snapshot.value = snap
@@ -643,13 +661,21 @@ async function connect(retry = false) {
       }
     }
 
+    stateChannel.onmessage = readState
+    standby = new Standby(peer, opened.ice_servers ?? [], {
+      read: readState,
+      reply: e => { if (gen === sessionGen) handleChannelMessage(e.data) },
+      show: stream => { if (gen === sessionGen) remoteVideoStream.value = stream },
+      offer: (sdp, id) => sendSignal({ type:'offer', sid:opened.sid, sdp:{standby:sdp, id} }),
+      lost: () => { if (gen === sessionGen && keepSession) lostPath('双路连接已断开') },
+    })
     peer.ontrack = event => {
       if (gen !== sessionGen) return
       // 兼容车端共用 stream ID 的版本，两个播放器各自只消费一条轨道。
       const stream = new MediaStream([event.track])
       if (event.track.kind === 'video') {
         if ('jitterBufferTarget' in event.receiver) event.receiver.jitterBufferTarget = 0
-        remoteVideoStream.value = stream
+        standby?.primaryVideo(stream)
       } else if (event.track.kind === 'audio') {
         remoteAudioStream.value = stream
       }
@@ -685,12 +711,12 @@ async function connect(retry = false) {
       } else if (peer.connectionState === 'disconnected') {
         clearTimeout(pathTimer)
         pathTimer = window.setTimeout(() => {
-          if (gen === sessionGen && keepSession && peer.connectionState === 'disconnected') {
+          if (gen === sessionGen && keepSession && peer.connectionState === 'disconnected' && !standby?.available()) {
             lostPath('链路已中断')
           }
         }, 4500)
       } else if (peer.connectionState === 'failed' || peer.connectionState === 'closed') {
-        lostPath('WebRTC 连接已断开')
+        if (!standby?.available()) lostPath('WebRTC 连接已断开')
       }
     }
 
@@ -780,12 +806,17 @@ async function acquire(auto = false) {
     driveSeq = 0
     armSeq = 0
     clearInterval(renewTimer)
+    let confirmed = 0
+    let attempts = 0
     renewTimer = window.setInterval(async () => {
-      if (!epoch.value) return
+      if (!epoch.value || epoch.value !== res.epoch) return
+      const attempt = ++attempts
       try {
-        await rpc('renew', { epoch: epoch.value })
+        await rpc('renew', { epoch: res.epoch })
+        confirmed = Math.max(confirmed, attempt)
       } catch (err) {
-        if (!epoch.value) return
+        // 切路后新续租已经成功，旧路径的迟到超时不能撤销新确认。
+        if (epoch.value !== res.epoch || attempt < confirmed) return
         clearLeaseState()
         errorMessage.value = `控制续租失败：${(err as Error).message}`
       }
@@ -818,7 +849,7 @@ async function emergencyStop() {
   stopPreview()
   clearLeaseState()
   try {
-    await rpc('stop', { latch: true }, stopChannel)
+    await rpc('stop', { latch: true }, standby?.channel('stop', stopChannel) ?? stopChannel)
   } catch (err) {
     errorMessage.value = `急停命令发送失败：${(err as Error).message}`
   }
@@ -832,10 +863,11 @@ function sendDrive(chassis: {
 }) {
   if (snapshot.value?.nav?.active || snapshot.value?.nav?.mapping?.pending || state.value?.teaching_mask) return
   if (demo) return demo.setDrive(chassis)
-  if (!epoch.value || !driveChannel || driveChannel.readyState !== 'open') return
+  const drive = standby?.channel('drive', driveChannel) ?? driveChannel
+  if (!epoch.value || drive?.readyState !== 'open') return
   driveSeq += 1
   try {
-    driveChannel.send(JSON.stringify({
+    drive.send(JSON.stringify({
       epoch: epoch.value,
       seq: driveSeq,
       chassis,
@@ -923,9 +955,10 @@ type ArmAngles = [number, number, number, number]
 // 动捕接入只需给出关节空间目标。网络阻塞时丢帧，不排队重演轨迹。
 function sendArmFrame(frame: { left_arm?: ArmAngles, right_arm?: ArmAngles }) {
   const stream = snapshot.value?.arm_stream
-  if (!epoch.value || !stream || !armChannel || armChannel.readyState !== 'open' ||
-      armChannel.bufferedAmount || state.value?.teaching_mask || state.value?.action) return false
-  armChannel.send(JSON.stringify({ ...frame, epoch: epoch.value, seq: ++armSeq, tick: stream.tick }))
+  const arm = standby?.channel('arm', armChannel) ?? armChannel
+  if (!epoch.value || !stream || arm?.readyState !== 'open' ||
+      arm.bufferedAmount || state.value?.teaching_mask || state.value?.action) return false
+  arm.send(JSON.stringify({ ...frame, epoch: epoch.value, seq: ++armSeq, tick: stream.tick }))
   previewTargets({
     left_arm: frame.left_arm && { joint_rad: frame.left_arm, duration_ms: 0 },
     right_arm: frame.right_arm && { joint_rad: frame.right_arm, duration_ms: 0 },
@@ -958,6 +991,7 @@ export function useWanClient() {
     controlling: computed(() => !!epoch.value),
     online: computed(() => phase.value === 'connected' || (demoEnabled && phase.value === 'demo')),
     rpcReady: computed(() => (phase.value === 'connected' && rpcOpen.value) || (demoEnabled && phase.value === 'demo')),
+    dualStatus: readonly(dualStatus),
     demo: computed(() => demoEnabled && phase.value === 'demo'),
     stateExpired: readonly(stateExpired),
     startDemo: demoEnabled ? startDemo : undefined,

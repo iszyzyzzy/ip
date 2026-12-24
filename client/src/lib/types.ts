@@ -77,6 +77,7 @@ export interface RobotState {
 }
 
 export interface StateSnapshot {
+  dual?: boolean
   seq: number
   epoch: string
   arm_stream?: { tick: number, dropped: number, error: string }
