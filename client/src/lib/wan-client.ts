@@ -87,6 +87,7 @@ let pc: RTCPeerConnection | null = null
 let localAudioStream: MediaStream | null = null
 let localAudioTrack: MediaStreamTrack | null = null
 let rpcChannel: RTCDataChannel | null = null
+const rpcOpen = ref(false)
 let driveChannel: RTCDataChannel | null = null
 let stateChannel: RTCDataChannel | null = null
 let stopChannel: RTCDataChannel | null = null
@@ -257,6 +258,7 @@ function teardownRtc(reason = '已断开连接') {
   try { stateChannel?.close() } catch { /* ignore */ }
   try { stopChannel?.close() } catch { /* ignore */ }
   rpcChannel = null
+  rpcOpen.value = false
   armChannel?.close()
   armChannel = null
   driveChannel = null
@@ -595,6 +597,7 @@ async function connect(retry = false) {
 
     rpcChannel.onopen = async () => {
       if (gen !== sessionGen) return
+      rpcOpen.value = true
       await refreshMetadata()
       if (gen === sessionGen && (!retry || resumeControl)) {
         await acquire(true)
@@ -602,6 +605,7 @@ async function connect(retry = false) {
     }
     rpcChannel.onmessage = e => handleChannelMessage(e.data)
     rpcChannel.onclose = () => {
+      if (gen === sessionGen) rpcOpen.value = false
       if (gen === sessionGen && keepSession) lostPath('遥控通道已断开')
     }
     stopChannel.onmessage = e => handleChannelMessage(e.data)
@@ -953,6 +957,7 @@ export function useWanClient() {
     epoch: readonly(epoch),
     controlling: computed(() => !!epoch.value),
     online: computed(() => phase.value === 'connected' || (demoEnabled && phase.value === 'demo')),
+    rpcReady: computed(() => (phase.value === 'connected' && rpcOpen.value) || (demoEnabled && phase.value === 'demo')),
     demo: computed(() => demoEnabled && phase.value === 'demo'),
     stateExpired: readonly(stateExpired),
     startDemo: demoEnabled ? startDemo : undefined,

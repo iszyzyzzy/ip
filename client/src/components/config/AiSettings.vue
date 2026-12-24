@@ -29,7 +29,7 @@ async function sync(save = false) {
   finally { busy.value = false }
 }
 
-watch(() => wan.online.value, online => {
+watch(wan.rpcReady, online => {
   key.value = ''
   loaded.value = false
   if (online) sync()
@@ -40,7 +40,7 @@ watch(() => wan.online.value, online => {
   <form class="dv-card ai dv-scroll" @submit.prevent="sync(true)">
     <div class="dv-section-title">
       车载语音问答
-      <button class="dv-btn dv-btn-sm" type="button" :disabled="busy || !wan.online.value" @click="sync()">重新读取</button>
+      <button class="dv-btn dv-btn-sm" type="button" :disabled="busy || !wan.rpcReady.value" @click="sync()">重新读取</button>
     </div>
     <p v-if="!wan.online.value">连接车辆后可读取车端设置。</p>
     <fieldset :disabled="busy || !loaded">

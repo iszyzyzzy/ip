@@ -25,11 +25,22 @@ const invalid = computed(() => codec.value === 'h264' && size.value === '1920x10
 function mbps(kbps: number) { return (kbps / 1000) + ' Mbps' }
 const ssid = ref(''), password = ref(''), prefer = ref('wifi'), saved = ref<string[]>([])
 const netMsg = ref(''), mediaMsg = ref(''), saving = ref(false)
-watch(wan.online, async online => {
-  password.value = ''
-  ready.value = canEncode.value = false
+const loading = ref(false)
+const blocked = computed(() => {
+  if (!wan.online.value) return '连接车辆后可保存采集设置。'
+  if (!wan.rpcReady.value) return '等待配置通道就绪…'
+  if (loading.value) return '正在读取车端配置…'
+  if (!ready.value) return '尚未读到采集设置，请重新读取。'
+  if (invalid.value) return 'H.264 需要选择 1280 × 720 或更低的分辨率。'
+  if (!supported(codec.value)) return '客户端不支持当前编码，请切换编码。'
+  if (!wan.controlling.value) return wan.state.value?.latched
+    ? '急停已锁存。确认安全并解锁控制后可保存。'
+    : '请先在右上角取得控制，已选参数会保留。'
+  return ''
+})
+async function readMedia() {
+  loading.value = true
   mediaMsg.value = ''
-  if (!online) return
   try {
     const c = await wan.rpc('get_capture')
     size.value = c.size; fps.value = c.fps; mic.value = c.mic
@@ -38,6 +49,14 @@ watch(wan.online, async online => {
     bitrate.value = c.bitrate_kbps ?? 0
     ready.value = true
   } catch (e) { mediaMsg.value = String(e) }
+  finally { loading.value = false }
+}
+watch(wan.rpcReady, async online => {
+  password.value = ''
+  ready.value = canEncode.value = false
+  mediaMsg.value = ''
+  if (!online) return
+  await readMedia()
   try {
     if (wan.demo.value) return
     const n = await wan.rpc('get_uplink')
@@ -83,8 +102,9 @@ async function saveNet() {
     <label>图传分辨率<select v-model="size" class="dv-input"><option v-for="s in ['640x480','800x600','1280x720','1920x1080']" :key="s" :value="s">{{ s.replace('x',' × ') }}</option></select></label>
     <label>输出帧率<select v-model.number="fps" class="dv-input"><option v-for="n in [10,15,20,30]" :key="n" :value="n">{{n}} FPS</option></select></label>
     <label>回传拾音<select v-model="mic" class="dv-input"><option value="configured">车端默认</option><option value="external">独立麦克风</option><option value="camera">摄像头麦克风</option><option value="mix">两支麦克风混音</option></select></label>
-    <p v-if="invalid" class="warn">H.264 需要选择 1280 × 720 或更低的分辨率。</p>
-    <button class="dv-btn" :disabled="!ready || !wan.controlling.value || saving || invalid || !supported(codec)" @click="saveMedia">{{ saving ? '正在验证并保存…' : '保存采集设置' }}</button>
+    <p v-if="blocked" class="warn">{{ blocked }}</p>
+    <button v-if="!ready && wan.rpcReady.value && !loading" class="dv-btn" @click="readMedia">重新读取采集设置</button>
+    <button v-else class="dv-btn" :disabled="!!blocked || saving" @click="saveMedia">{{ saving ? '正在验证并保存…' : '保存采集设置' }}</button>
     <p v-if="mediaMsg">{{mediaMsg}}</p>
   </section>
   <section v-if="!wan.demo.value" class="dv-card equipment">
