@@ -39,7 +39,6 @@ const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v))
 watch(() => [wan.config.value?.eyes?.settings, wan.configRevision.value] as const, ([settings, rev]) => {
   if (settings && !dirty.value) {
     draft.value = clone(settings)
-    if (!draft.value!.phone_ip) draft.value!.phone_ip = '192.168.3.110'
     baseRevision.value = rev
     previewPhone.value = settings.phone_ip ?? ''
   }
@@ -180,7 +179,7 @@ const eyeSliders = [
     <section class="dv-card panel-box">
       <div class="dv-section-title">
         <span>头部云台与零位</span>
-        <span class="dv-pill mono" :class="wan.config.value?.neck?.enabled ? 'ok' : 'warn'">
+        <span v-if="wan.config.value" class="dv-pill mono" :class="wan.config.value.neck?.enabled ? 'ok' : 'warn'">
           {{ wan.config.value?.neck?.enabled ? '已启用' : '未启用' }}
         </span>
       </div>
@@ -205,13 +204,13 @@ const eyeSliders = [
     <!-- 右栏：眼屏参数与面捕 -->
     <section class="dv-card panel-box">
       <div class="dv-section-title">
-        <span>眼屏渲染参数</span>
-        <span class="dv-pill mono">
-          {{ previewState === 'pending' ? '同步中' : previewState === 'error' ? '失败' : previewState === 'conflict' ? '版本冲突' : '实时已同步' }}
+        <span>眼屏设置</span>
+        <span v-if="draft && wan.online.value" class="dv-pill">
+          {{ previewState === 'pending' ? '同步中' : previewState === 'error' ? '同步失败' : previewState === 'conflict' ? '版本冲突' : '已同步' }}
         </span>
       </div>
 
-      <div v-if="!draft" class="empty-tip">未连接车辆</div>
+      <div v-if="!wan.online.value || !draft" class="empty-tip">{{ wan.online.value ? '等待眼屏配置…' : '未连接车辆' }}</div>
       <template v-else>
         <div class="btn-grid-3">
           <button
@@ -255,7 +254,7 @@ const eyeSliders = [
         <div v-if="draft.mode === 'IFACIALMOCAP'" class="field-group">
           <label>面捕手机 IPv4 (UDP {{ draft.tracking_port }})</label>
           <div class="ip-row">
-            <input v-model="draft.phone_ip" class="dv-input mono" placeholder="192.168.3.110" @input="dirty = true" />
+            <input v-model="draft.phone_ip" class="dv-input mono" placeholder="输入手机 IP 地址" @input="dirty = true" />
             <button class="dv-btn dv-btn-sm dv-btn-ok" :disabled="!wan.online.value || saving || !wan.config.value?.eyes?.enabled" @click="applyEyes(true)">
               连接面捕
             </button>
@@ -324,7 +323,7 @@ const eyeSliders = [
           :disabled="!wan.controlling.value || !wan.config.value?.eyes?.enabled"
           @click="blink(true, true)"
         >
-          试一下眨眼
+            预览眨眼
         </button>
 
         <div class="btn-grid-2">
@@ -424,7 +423,7 @@ const eyeSliders = [
 }
 
 .sub-info {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--cyan-bright);
 }
 

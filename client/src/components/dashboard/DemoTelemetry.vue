@@ -33,14 +33,19 @@ const angles = computed(() => [
       {{ name }}
       <strong class="mono">{{ ((rad ?? 0) * 180 / Math.PI).toFixed(1) }}°</strong>
     </div>
-    <p>点「迎宾演示」播放整套动作。退出演示后，本次采集的动作和设置会清空。</p>
+    <p>退出演示将清空本次动作和设置。</p>
   </div>
 </template>
 
 <style scoped>
-.demo-info { display: grid; align-content: start; gap: 14px; height: 100%; overflow: auto; font-size: 13px; }
-svg { width: 100%; }
+.demo-info { display: flex; flex-direction: column; gap: 14px; height: 100%; overflow: auto; font-size: 14px; }
+svg { width: 100%; flex: none; }
+svg :deep(text) { font-size: 36px; }
+@media (max-height: 810px) {
+  .demo-info { gap: 7px; }
+  .dv-section-title { margin-bottom: 0; }
+}
 .line { display: flex; justify-content: space-between; align-items: center; }
 strong { color: var(--cyan-bright); }
-p, .dv-section-title span { font-size: 12px; color: var(--text-dim); font-weight: normal; line-height: 1.7; margin: 0; }
+p, .dv-section-title span { font-size: 13px; color: var(--text-dim); font-weight: normal; line-height: 1.7; margin: 0; }
 </style>

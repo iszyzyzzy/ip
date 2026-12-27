@@ -5,6 +5,7 @@ import Floor from '@/components/DemoFloor.vue'
 import JoystickPad from '@/components/dashboard/sub/JoystickPad.vue'
 import { demoEnabled, useWanClient } from '@/lib/wan-client'
 import { useInputController } from '@/lib/input-controller'
+import { errorText } from '@/lib/display'
 
 const DemoFloor = demoEnabled ? Floor : undefined
 const props = defineProps<{ names: string[], locked: boolean }>()
@@ -34,7 +35,7 @@ watch(locked, value => { if (value) releaseStick() })
 
 const status = computed(() => {
   if (!nav.value?.connected) return '请先登录底盘'
-  if (!nav.value.mapping) return '请更新车端 robot-link 后建图'
+  if (!nav.value.mapping) return '更新车端软件后可使用建图功能'
   if (pending.value === 'map_start') return '正在启动建图，可能需要两分钟以上…'
   if (pending.value === 'map_save') return '正在保存地图…'
   if (pending.value === 'map_discard') return '正在停止建图…'
@@ -63,7 +64,7 @@ watch(scanning, (active, _, cleanup) => {
       } catch (err) {
         if (cancelled) return
         png.value = ''
-        imageError.value = String(err)
+        imageError.value = errorText(err)
       }
     }
     timer = window.setTimeout(poll, wan.demo.value ? 250 : 1000)
@@ -82,7 +83,7 @@ async function command(op: 'map_start' | 'map_save' | 'map_discard') {
     }
     if (op !== 'map_start') name.value = remark.value = ''
   } catch (err) {
-    notice.value = String(err)
+    notice.value = errorText(err)
   } finally {
     sending.value = false
   }

@@ -177,8 +177,8 @@ function ensureSignalBridge() {
       }
       try {
         await pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp })
-      } catch (err) {
-        errorMessage.value = `设置远端 SDP 失败：${String(err)}`
+      } catch {
+        errorMessage.value = '无法建立音视频连接，请重新连接车辆。'
       }
     } else if (type === 'ice' && pc) {
       try {
@@ -325,8 +325,7 @@ function handleChannelMessage(raw: string) {
     rpcPending.delete(msg.id)
     clearTimeout(waiter.timer)
     if (msg.error) {
-      const text = msg.error.message || msg.error.code || '请求失败'
-      waiter.reject(new Error(`${msg.error.code ? msg.error.code + ': ' : ''}${text}`))
+      waiter.reject(new Error(msg.error.message || '车端请求失败，请检查车辆状态。'))
     } else {
       if (waiter.image && waiter.image.length !== msg.result.length) waiter.reject(new Error('地图传输不完整'))
       else if (waiter.image && msg.result.format === 'archive') {
@@ -480,7 +479,7 @@ async function rpc<T = any>(
   return new Promise<T>((resolve, reject) => {
     const timer = window.setTimeout(() => {
       rpcPending.delete(id)
-      reject(new Error(`命令 ${method} 超时`))
+      reject(new Error('车端响应超时，请先确认车辆状态。'))
     }, method === 'nav_query' && params.op === 'export' ? 120_000 : RPC_TIMEOUT_MS)
     rpcPending.set(id, {
       resolve: value => {
@@ -492,10 +491,10 @@ async function rpc<T = any>(
     })
     try {
       ch.send(JSON.stringify({ id, method, params: payload }))
-    } catch (err) {
+    } catch {
       if (rpcPending.delete(id)) {
         clearTimeout(timer)
-        reject(new Error(`发送 ${method} 失败：${String(err)}`))
+        reject(new Error('指令发送失败，请检查车辆连接。'))
       }
     }
   })
@@ -564,7 +563,7 @@ async function connect(retry = false) {
     const gen = ++sessionGen
 
     phase.value = 'signaling'
-    statusMessage.value = '正在连接公网信令…'
+    statusMessage.value = '正在连接服务器…'
     await connectSignal(clientConfig.signal_url, clientConfig.operator_token)
     if (gen !== sessionGen) return
 
@@ -591,7 +590,7 @@ async function connect(retry = false) {
 
     if (retry) pathTimer = window.setTimeout(() => { if (gen === sessionGen) lostPath('协商超时') }, 20000)
     phase.value = 'negotiating'
-    statusMessage.value = '正在建立 WebRTC 通道…'
+    statusMessage.value = '正在连接车辆…'
     const peer = new RTCPeerConnection({ iceServers: opened.ice_servers ?? [] })
     pc = peer
 
@@ -654,7 +653,7 @@ async function connect(retry = false) {
 
       if (epoch.value && Date.now() > epochGraceUntil && snap.epoch !== epoch.value) {
         clearLeaseState()
-        errorMessage.value = '控制租约已被车端释放或过期'
+        errorMessage.value = '控制权已释放或过期，请重新取得控制。'
       }
       if (oldConfigRev && snap.state?.config_revision && oldConfigRev !== snap.state.config_revision) {
         loadConfig()
@@ -818,7 +817,7 @@ async function acquire(auto = false) {
         // 切路后新续租已经成功，旧路径的迟到超时不能撤销新确认。
         if (epoch.value !== res.epoch || attempt < confirmed) return
         clearLeaseState()
-        errorMessage.value = `控制续租失败：${(err as Error).message}`
+        errorMessage.value = `无法保持控制权：${(err as Error).message}`
       }
     }, RENEW_INTERVAL_MS)
   } catch (err) {

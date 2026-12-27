@@ -139,7 +139,7 @@ function onStopClick() {
                 <span>{{ input.chassisOutput.value.speed.toFixed(2) }} m/s</span>
                 <span>
                   {{ input.mode.value === 'SPIN'
-                    ? `${input.chassisOutput.value.yaw.toFixed(2)} r/s`
+                    ? `${input.chassisOutput.value.yaw.toFixed(2)} rad/s`
                     : `${((input.chassisOutput.value.steer * 180) / Math.PI).toFixed(0)}°` }}
                 </span>
               </div>
@@ -253,7 +253,7 @@ function onStopClick() {
           </div>
         </div>
         <div class="corner-config">
-          <button class="dv-btn dv-btn-sm config-btn" title="打开配置后台" @click="emit('openConfig', wan.mapping.value || wan.snapshot.value?.nav?.active ? 'navigation' : undefined)">
+          <button class="dv-btn dv-btn-sm config-btn" title="打开系统配置" @click="emit('openConfig', wan.mapping.value || wan.snapshot.value?.nav?.active ? 'navigation' : undefined)">
             <Settings :size="14" /> {{ wan.state.value?.teaching_mask ? '示教中' : wan.mapping.value ? '建图中' : wan.snapshot.value?.nav?.active ? '导航中' : '配置' }}
           </button>
         </div>
@@ -290,6 +290,10 @@ function onStopClick() {
   height: 100%;
 }
 
+.deck-inner .dv-btn {
+  white-space: nowrap;
+}
+
 .group-header {
   display: flex;
   align-items: center;
@@ -302,7 +306,7 @@ function onStopClick() {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.14em;
   color: var(--cyan-bright);
@@ -371,8 +375,8 @@ function onStopClick() {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 6px;
-  width: 168px;
+  gap: 4px;
+  width: 160px;
 }
 
 .mode-grid {
@@ -390,7 +394,7 @@ function onStopClick() {
 .readout-line {
   display: flex;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--cyan-bright);
   padding: 0 2px;
 }
@@ -408,7 +412,7 @@ function onStopClick() {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .head-readout div {
@@ -426,7 +430,7 @@ function onStopClick() {
 }
 
 .voice-group {
-  min-width: 116px;
+  min-width: 118px;
 }
 
 .voice-body .dv-btn {
@@ -478,8 +482,19 @@ function onStopClick() {
 
 .shortcuts { flex: 1; }
 .shortcut-grid { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+@media (max-width: 1379px) {
+  .shortcut-grid .dv-btn { padding-inline: 5px; }
+  .shortcut-grid svg { display: none; }
+}
 @media (max-width: 1199px) {
   .shortcuts { display: none; }
+}
+
+@media (max-width: 1279px) {
+  .deck-group { padding-inline: 6px; }
+  .group-body { gap: 6px; }
+  .deck-inner .dv-btn-sm { padding-inline: 5px; }
+  .voice-group { min-width: 106px; }
 }
 
 .corner-config {

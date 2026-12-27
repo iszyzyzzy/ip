@@ -84,7 +84,7 @@ onBeforeUnmount(stop)
       <button class="dv-btn dv-btn-sm" :disabled="!local && !wan.remoteAudioStream.value" @click="active ? stop() : start()">{{ active ? '结束测试' : '开始测试' }}</button>
     </div>
     <div class="readout">
-      <span>{{ message || (!local && !wan.remoteAudioStream.value ? '等待机载拾音' : active ? '实时电平 · RMS' : local ? '本地测试，不上行' : '车端回传') }}</span>
+      <span>{{ message || (!local && !wan.remoteAudioStream.value ? '等待机载拾音' : active ? '实时电平 · RMS' : local ? '仅在本机测试，不传至车辆' : '车端回传') }}</span>
       <b class="mono">{{ active && db > -60 ? db.toFixed(1) : '—' }} dBFS</b>
     </div>
     <div role="meter" aria-label="输入电平" aria-valuemin="-60" aria-valuemax="0" :aria-valuenow="db" class="bar">
@@ -106,5 +106,5 @@ onBeforeUnmount(stop)
 .bar div { position:absolute; right:0; inset-block:0; background:#16354e; }
 .bar::after { content:''; position:absolute; inset:0; background:repeating-linear-gradient(90deg,transparent 0 calc(2% - 2px),#031528 calc(2% - 2px) 2%); }
 .bar i { position:absolute; height:100%; width:2px; background:white; z-index:1; }
-.scale { font-size:11px; color:#98b9cc; margin-top:6px; }
+.scale { font-size:12px; color:#98b9cc; margin-top:6px; }
 </style>

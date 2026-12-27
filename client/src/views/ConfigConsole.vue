@@ -17,6 +17,7 @@ import {
   Unlock,
 } from 'lucide-vue-next'
 import AiSettings from '@/components/config/AiSettings.vue'
+import ControlAlert from '@/components/ControlAlert.vue'
 import ConnectionConfig from '@/components/config/ConnectionConfig.vue'
 import OnboardSettings from '@/components/config/OnboardSettings.vue'
 import NavigationPanel from '@/components/config/NavigationPanel.vue'
@@ -44,10 +45,10 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
   { id: 'audio', label: '音频管理', icon: AudioLines },
   { id: 'ai', label: 'AI 语音设置', icon: MessagesSquare },
   { id: 'presets', label: '动作预设与示教', icon: Camera },
-  { id: 'sequences', label: '序列与补插曲线', icon: GitBranch },
-  { id: 'servo', label: '手动舵机与标定', icon: Sliders },
-  { id: 'head', label: '头部与眼屏调试', icon: Eye },
-  { id: 'diagnostics', label: '状态诊断与日志', icon: Activity },
+  { id: 'sequences', label: '动作序列与插值曲线', icon: GitBranch },
+  { id: 'servo', label: '舵机控制与标定', icon: Sliders },
+  { id: 'head', label: '头部与眼屏设置', icon: Eye },
+  { id: 'diagnostics', label: '系统诊断', icon: Activity },
 ]
 </script>
 
@@ -63,13 +64,14 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
         <button v-if="wan.state.value?.teaching_mask" class="dv-btn dv-btn-warn" @click="section = 'presets'">示教中 · 恢复保持</button>
         <button v-else-if="wan.mapping.value" class="dv-btn dv-btn-warn" @click="section = 'navigation'">建图控制</button>
         <button v-else-if="wan.snapshot.value?.nav?.active" class="dv-btn dv-btn-warn" @click="section = 'navigation'">导航控制中</button>
-        <span v-else>机器人系统配置与动作编排</span>
+        <span v-else-if="!wan.errorMessage.value">机器人系统配置与动作编排</span>
+        <ControlAlert />
       </div>
 
       <div class="header-right">
         <span v-if="hasDemo && wan.demo.value" class="dv-pill warn">离线演示 · 仅本次有效</span>
         <span v-else class="dv-pill mono" :class="wan.online.value ? 'ok' : 'warn'">
-          {{ wan.online.value ? 'WebRTC 在线' : wan.statusMessage.value }}
+          {{ wan.online.value ? '已连接' : wan.statusMessage.value }}
         </span>
         <button
           class="dv-btn dv-btn-sm"
@@ -92,13 +94,12 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
       </div>
     </header>
 
-    <!-- 对照草图 2：左侧导航栏 + 右侧主要内容区 -->
     <div class="console-body">
       <aside class="console-nav">
         <dv-border-box-12 :color="['#00d8ff', '#1d6fff']">
           <nav class="nav-inner">
             <div class="dv-section-title">
-              <span>配置导航</span>
+              <span>系统配置</span>
             </div>
             <button
               v-for="item in navItems"
@@ -160,6 +161,16 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
 }
 
 .header-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.console-header .dv-btn,
+.header-right { flex-shrink: 0; }
+
+.header-title > span {
   font-size: 16px;
   font-weight: 700;
   color: var(--cyan-bright);
@@ -174,7 +185,7 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
 
 .console-body {
   display: grid;
-  grid-template-columns: 230px 1fr;
+  grid-template-columns: 214px minmax(0, 1fr);
   gap: 10px;
   flex: 1;
   min-height: 0;
@@ -198,7 +209,7 @@ const navItems: { id: SectionId, label: string, icon: any }[] = [
   width: 100%;
   justify-content: flex-start;
   padding: 10px 12px;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .main-inner {

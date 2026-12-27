@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { useWanClient } from '@/lib/wan-client'
+import { errorText } from '@/lib/display'
 import type { Editor, Floor, Graph, Plan, StopPoint, XY } from '@/lib/map-files'
 import MapViewport from './MapViewport.vue'
 
@@ -9,7 +10,7 @@ const emit = defineEmits<{ mutate: [params: Record<string,unknown>] }>()
 const wan = useWanClient()
 const nav = computed(() => wan.snapshot.value?.nav)
 const pose = computed(() => props.current ? nav.value?.pose : undefined)
-const title = { edit:'虚拟墙与擦除', point:'点位', route:'路径', road:'路网', debug:'导航调试' }
+const title = { edit:'虚拟墙与擦除', point:'点位', route:'路径', road:'路网', debug:'导航诊断' }
 const kinds = { '0':'普通', '1':'充电', '2':'驻车', '3':'待梯', '4':'乘梯', Z:'通用' }
 const tool = ref<'line'|'polygon'|'erase'>('line')
 const id = ref<number>()
@@ -198,7 +199,7 @@ async function poll() {
     try {
       cloud.value = await wan.rpc('nav_query',{op:'laser'})
       error.value = ''
-    } catch (e) { cloud.value = {}; error.value = String(e) }
+    } catch (e) { cloud.value = {}; error.value = errorText(e) }
   } else cloud.value = {}
   if (!stopped) timer = window.setTimeout(poll,1000)
 }
@@ -261,7 +262,7 @@ const dots = computed(() => sensors.map(s => ({ ...s,
           {{ s.label }}　{{ cloud[s.key] ? cloud[s.key].length+' 点' : '无数据' }}
         </label>
         <small v-if="error">{{ error }}</small>
-        <button v-if="nav?.active" class="dv-btn dv-btn-danger" :disabled="!wan.controlling.value" @click="wan.rpc('nav_task',{op:'stop'}).catch(e=>error=String(e))">停止导航</button>
+        <button v-if="nav?.active" class="dv-btn dv-btn-danger" :disabled="!wan.controlling.value" @click="wan.rpc('nav_task',{op:'stop'}).catch(e=>error=errorText(e))">停止导航</button>
         <hr/>
         <strong>代价地图</strong>
         <small>用于清理残留的临时障碍代价，不修改已保存的地图。请先停止导航并确认车辆静止。</small>

@@ -4,6 +4,7 @@ import FloorPlan from '@/components/DemoFloor.vue'
 import MappingPanel from './MappingPanel.vue'
 import MapStudio from './MapStudio.vue'
 import { demoEnabled, useWanClient } from '@/lib/wan-client'
+import { errorText } from '@/lib/display'
 import { downloadMap, uploadMap, readWalls, readRoutes, readRoads, type Editor, type Floor, type Plan } from '@/lib/map-files'
 
 const DemoFloor = demoEnabled ? FloorPlan : undefined
@@ -52,7 +53,7 @@ const readOnly = computed(() => locked.value || !!nav.value?.active || !live.val
 async function run(fn: () => Promise<void>) {
   busy.value = true
   msg.value = ''
-  try { await fn() } catch (err) { msg.value = String(err) }
+  try { await fn() } catch (err) { msg.value = errorText(err) }
   finally { busy.value = false }
 }
 
@@ -108,7 +109,7 @@ function mutate(params: Record<string, unknown>) {
     await wan.rpc('nav_task', { ...params, map: selected.value })
     if (params.op !== 'clear_cost') {
       try { await refresh() }
-      catch (err) { throw new Error('底盘已接受修改，刷新失败，请先核对地图：' + String(err)) }
+      catch (err) { throw new Error('底盘已接受修改，刷新失败，请先核对地图：' + errorText(err)) }
     }
     msg.value = params.op === 'clear_cost'
       ? wan.demo.value ? '模拟清除完成' : '底盘已确认清除代价地图'
@@ -139,7 +140,7 @@ watch(() => wan.online.value && !!nav.value && !wan.demo.value, async (ready, _,
   try {
     await wan.rpc('nav_query', { op: 'login_default' })
   } catch (err) {
-    if (current && !nav.value?.connected) msg.value = String(err)
+    if (current && !nav.value?.connected) msg.value = errorText(err)
   } finally {
     if (current) tryingDefault.value = false
   }
@@ -199,7 +200,6 @@ function command(op: string) {
         <button class="dv-btn" :class="{ active: admin }" :disabled="busy || !!nav?.active || importing"
           @click="open(wan.mapping.value || !maps.length || !nav?.tools ? 'build' : 'edit')">建图与管理</button>
       </div>
-      <span v-if="!wan.demo.value" class="mono">10.7.5.99</span>
       <span v-if="!wan.online.value">请先连接车辆</span>
       <span v-else-if="nav?.connected" class="dv-pill" :class="live ? 'ok' : 'warn'">
         {{ live ? [live.mapName, wan.mapping.value ? '建图' : (live.robotNavDetailStatusText || live.robotNavActionStatusText)].filter(Boolean).join(' · ') || '已连接' : '等待工作状态' }}
@@ -228,7 +228,7 @@ function command(op: string) {
         <option v-for="m in maps" :key="m.name" :value="m.name">{{ m.name }}</option>
       </select>
     </div>
-    <div v-if="nav?.connected && !nav.tools" role="status">更新车端 robot-link 后可使用地图编辑和调试。</div>
+    <div v-if="nav?.connected && !nav.tools" role="status">更新车端软件后可使用地图编辑和导航诊断。</div>
     <div v-if="msg" role="status">{{ msg }}</div>
     <MappingPanel v-if="page === 'build'" :names="maps.map(m => m.name)" :locked="locked" />
     <div v-else-if="page === 'files'" class="files">
@@ -278,7 +278,7 @@ function command(op: string) {
         <span v-else>{{ busy ? '正在读取地图…' : nav?.connected ? '暂无可用地图，请先建图' : '登录底盘后可在地图上选点' }}</span>
       </div>
       <aside class="dv-card">
-        <button v-if="current && nav?.tools" class="dv-btn dv-btn-sm" @click="open('debug')">导航调试 →</button>
+        <button v-if="current && nav?.tools" class="dv-btn dv-btn-sm" @click="open('debug')">导航诊断 →</button>
         <button v-if="!current" class="dv-btn" :disabled="locked || !floor || nav?.active" @click="command('switch')">切换到这张地图</button>
         <template v-if="plan.routes.length">
           <strong>巡航路径</strong>

@@ -163,12 +163,12 @@ async function saveCalibration() {
   <div class="servo-root dv-scroll">
     <div v-if="!teaching" class="top-switch">
       <div v-if="!arm" class="side-tabs">
-        <button class="dv-btn" :class="{ active: side === 'left_arm' }" @click="selectedSide = 'left_arm'">左臂 · U2</button>
-        <button class="dv-btn" :class="{ active: side === 'right_arm' }" @click="selectedSide = 'right_arm'">右臂 · U3</button>
+        <button class="dv-btn" :class="{ active: side === 'left_arm' }" @click="selectedSide = 'left_arm'">左臂</button>
+        <button class="dv-btn" :class="{ active: side === 'right_arm' }" @click="selectedSide = 'right_arm'">右臂</button>
       </div>
       <span v-if="waiting" class="hint">{{ waiting }}</span>
       <span v-else-if="!wan.controlling.value" class="hint">仅预览</span>
-      <button class="dv-btn dv-btn-sm" :disabled="!!waiting" @click="resetDrafts">本臂跟随反馈</button>
+      <button class="dv-btn dv-btn-sm" :disabled="!!waiting" @click="resetDrafts">跟随当前姿态</button>
     </div>
     <div v-if="teaching && !arm" class="msg-banner">手动示教中 · 请托住手臂，在动作预设与示教页采集或恢复保持。</div>
     <div v-if="msg" class="msg-banner">{{ msg }}</div>
@@ -180,8 +180,8 @@ async function saveCalibration() {
         </div>
         <PoseView :pose="teaching ? pose : target" :inactive="!!waiting" :disabled="teaching && !demoTeach"
           :locked-joints="rows.map(row => !row.ready)" :eyes="devices?.eyes" :focus="side" :selected="selected" @select="selected = $event" @joint="drag" />
-        <div v-if="demoTeach" class="hint">拖动手臂或编号模拟手摆，再采集位置</div>
-        <div v-else-if="!teaching && !waiting" class="hint">{{ wan.controlling.value ? '滑条松手即发送；拖模型试摆后点「移动」' : '拖动臂段或编号试摆，拖空白处旋转视角' }}</div>
+        <div v-if="demoTeach" class="hint">拖动手臂或关节编号调整姿态，然后采集位置。</div>
+        <div v-else-if="!teaching && !waiting" class="hint">{{ wan.controlling.value ? '松开滑块即移动。拖动模型仅作预览，点击「移动」执行。' : '拖动手臂或关节编号预览姿态，拖动空白处旋转视角。' }}</div>
       </section>
       <div class="joints-grid">
         <div v-for="row in rows" :key="row.key" class="dv-card joint-card"
@@ -261,7 +261,7 @@ async function saveCalibration() {
 .top-switch { gap: 14px; }
 .top-switch > button { margin-left: auto; }
 .teaching .preview { min-height: 284px; }
-.hint, .feedback { color: var(--text-dim); font-size: 12px; }
+.hint, .feedback { color: var(--text-dim); font-size: 13px; }
 .editor {
   display: grid;
   grid-template-columns: minmax(310px, 1fr) minmax(452px, 0.95fr);

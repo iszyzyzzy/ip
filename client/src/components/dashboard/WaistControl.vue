@@ -37,6 +37,6 @@ async function send(degrees: number) {
 .waist { display: grid; align-content: center; gap: 4px; flex: 1; min-width: 108px; }
 output { text-align: center; color: #64eaff; font-size: 15px; }
 input { width: 100%; min-width: 0; margin: 0; accent-color: #00d8ff; }
-.scale { display: flex; justify-content: space-between; font-size: 11px; color: #a2c6df; }
+.scale { display: flex; justify-content: space-between; font-size: 12px; color: #a2c6df; }
 small { color: #ffab79; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 </style>

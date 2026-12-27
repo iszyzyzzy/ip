@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ArrowDown, ArrowUp, Play, Plus, RefreshCw, Sliders, Square, Trash2, X } from 'lucide-vue-next'
 import CurveEditor from '@/components/config/CurveEditor.vue'
+import { curveLabels } from '@/lib/display'
 import { CURVE_TEMPLATES, cloneKeyframes, validateCustomCurve } from '@/lib/curve-math'
 import type { ActionRecord, CustomCurve, MotionCurveType } from '@/lib/types'
 import { useWanClient } from '@/lib/wan-client'
@@ -309,13 +310,13 @@ function runSeq(seqName: string) {
           <div class="seq-meta">
             <strong>{{ item.action.name }}</strong>
             <span class="mono">
-              {{ item.action.sequence?.steps.length }} 步 · {{ item.action.sequence?.motion_curve || 'SERVO_NATIVE' }}
+              {{ item.action.sequence?.steps.length }} 步 · {{ curveLabels[item.action.sequence?.motion_curve || 'SERVO_NATIVE'] }}
             </span>
           </div>
           <button
             class="dv-btn dv-btn-sm"
             :disabled="!wan.controlling.value || wan.stateExpired.value || !!runningName || !!wan.state.value?.teaching_mask || !!wan.snapshot.value?.nav?.active"
-            title="运行测试"
+            title="执行动作序列"
             @click.stop="runSeq(item.action.name)"
           >
             <Play :size="12" />
@@ -324,10 +325,9 @@ function runSeq(seqName: string) {
       </div>
     </div>
 
-    <!-- 右侧：序列与 AE 曲线编辑器 -->
     <div class="seq-editor-pane dv-scroll">
       <div class="dv-section-title">
-        <span>{{ editing ? `编辑序列：${editing.action.name}` : '新建动作序列与补插曲线' }}</span>
+        <span>{{ editing ? `编辑序列：${editing.action.name}` : '新建动作序列' }}</span>
         <div class="row-gap">
           <button
             v-if="runningName"
@@ -364,8 +364,7 @@ function runSeq(seqName: string) {
         </label>
       </div>
 
-      <!-- 序列级默认补插曲线（AE 关键帧编辑器） -->
-      <div class="block-label">默认补插曲线</div>
+      <div class="block-label">默认插值曲线</div>
       <CurveEditor
         :model-curve="seqCurve"
         :model-custom="seqCustom"
@@ -413,11 +412,11 @@ function runSeq(seqName: string) {
               <button
                 class="dv-btn dv-btn-sm"
                 :class="{ active: row.overrideCurve || row.expandCurve }"
-                title="为该步单独配置补插曲线"
+                title="为该步单独设置插值曲线"
                 @click="toggleStepOverride(row)"
               >
                 <Sliders :size="12" />
-                {{ row.overrideCurve ? row.motionCurve : '曲线' }}
+                {{ row.overrideCurve ? curveLabels[row.motionCurve] : '曲线' }}
               </button>
             </template>
 
@@ -534,7 +533,7 @@ function runSeq(seqName: string) {
 }
 
 .seq-meta span {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--text-dim);
 }
 

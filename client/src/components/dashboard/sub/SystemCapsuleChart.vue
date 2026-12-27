@@ -71,7 +71,7 @@ const signalColor = computed(() =>
       <span class="capsule-chart-label">电量</span>
       <Progress :value="battery.soc ?? 0" :max="100" :color="batteryColor" 
         trackColor="rgba(0, 216, 255, 0.12)" :height="10" animated label="电量" />
-      <span class="capsule-chart-value">{{ battery.soc ?? '—' }}%</span>
+      <span class="capsule-chart-value">{{ battery.soc == null ? '—' : battery.soc + '%' }}</span>
     </div>
     <div class="capsule-chart-item">
       <span class="capsule-chart-label">温度</span>
@@ -83,13 +83,13 @@ const signalColor = computed(() =>
       <span class="capsule-chart-label">延迟</span>
       <Progress :value="network.rttMs ?? 0" :max="1000" :color="networkColor" 
         trackColor="rgba(0, 216, 255, 0.12)" :height="10" animated label="延迟" />
-      <span class="capsule-chart-value">{{ network.rttMs ?? '—' }}ms</span>
+      <span class="capsule-chart-value">{{ network.rttMs == null ? '—' : network.rttMs + ' ms' }}</span>
     </div>
     <div class="capsule-chart-item" :title="carSignal.summary">
       <span class="capsule-chart-label">信号</span>
       <Progress :value="carSignal.percent ?? 0" :max="100" :color="signalColor" 
         trackColor="rgba(0, 216, 255, 0.12)" :height="10" animated label="信号" />
-      <span class="capsule-chart-value">{{ carSignal.percent ?? '—' }}%</span>
+      <span class="capsule-chart-value">{{ carSignal.percent == null ? '—' : carSignal.percent + '%' }}</span>
     </div>
   </div>
 </template>
@@ -115,7 +115,7 @@ const signalColor = computed(() =>
   text-align: right;
   margin-right: 8px;
   color: var(--text-dim);
-  font-size: 12px;
+  font-size: 13px;
   white-space: nowrap;
 }
 .capsule-chart-item :deep(.capsule-progress) {
@@ -124,7 +124,7 @@ const signalColor = computed(() =>
 .capsule-chart-value {
   margin-left: 8px;
   color: var(--cyan-bright);
-  font-size: 12px;
+  font-size: 13px;
   white-space: nowrap;
 }
 </style>

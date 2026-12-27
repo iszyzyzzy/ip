@@ -27,7 +27,7 @@ function open() {
   const dc = wan.openRescueChannel()
   channel = dc
   active.value = true
-  status.value = '连接救援通道…'
+  status.value = '正在连接维护通道…'
   dc.binaryType = 'arraybuffer'
   const fail = (err: unknown) => { if (dc === channel) close(String(err)) }
   dc.onclose = () => fail('连接已关闭')
@@ -62,18 +62,21 @@ onBeforeUnmount(() => close())
 </script>
 
 <template>
-  <section class="dv-card rescue">
-    <div class="dv-section-title">
-      SSH 救援
+  <details v-if="isTauri()" class="dv-card rescue">
+    <summary>远程维护<span v-if="active" class="dv-pill warn">{{ port ? '维护通道已开启' : '正在连接' }}</span></summary>
+    <div class="controls">
+      <span>{{ status || 'SSH 仅允许本机连接，离开本页即关闭。' }}</span>
       <button v-if="active" class="dv-btn dv-btn-sm dv-btn-warn" @click="close()">关闭通道</button>
-      <button v-else class="dv-btn dv-btn-sm" :disabled="!wan.online.value || !isTauri()" @click="open">开启本机端口</button>
+      <button v-else class="dv-btn dv-btn-sm" :disabled="!wan.online.value" @click="open">开启维护通道</button>
     </div>
-    <span>{{ status || (isTauri() ? '仅本机可连接，离开本页即关闭。' : '请在桌面客户端使用。') }}</span>
     <code v-if="port">ssh -o HostKeyAlias=robot-{{ robotId }} -p {{ port }} iprpi@127.0.0.1</code>
-  </section>
+  </details>
 </template>
 
 <style scoped>
-.rescue { padding: 14px; display: grid; gap: 10px; font-size: 13px; }
+.rescue { padding: 14px; font-size: 14px; }
+summary { width: fit-content; cursor: pointer; }
+.dv-pill { margin-left: 12px; }
+.controls { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
 code { user-select: all; color: var(--cyan-bright); }
 </style>

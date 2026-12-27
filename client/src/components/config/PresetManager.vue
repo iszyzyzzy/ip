@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorText } from '@/lib/display'
 import { computed, onMounted, ref, watch } from 'vue'
 import { Camera, Play, Plus, RefreshCw, Trash2 } from 'lucide-vue-next'
 import type { ActionRecord } from '@/lib/types'
@@ -55,7 +56,7 @@ async function teach(arm: typeof teachArms[number]) {
   try {
     await wan.rpc('targets', { teaching: { right_arm: arm.bit === 2, free } })
     msg.value = wan.demo.value ? (free ? '模拟卸力中，拖动模型摆好手臂后采集。' : '已恢复模拟保持。') : free ? '托住手臂摆好并停稳，待实测值更新后采集。' : '已发送保持指令，请确认托力后再松手。'
-  } catch (err) { msg.value = String(err) }
+  } catch (err) { msg.value = errorText(err) }
   finally { busy.value = false }
 }
 
@@ -156,7 +157,7 @@ async function save(capturePose: boolean) {
     selectPreset(saved)
     msg.value = `预设「${key}」已保存`
   } catch (err) {
-    msg.value = String((err as Error).message || err)
+    msg.value = errorText(err)
   } finally {
     busy.value = false
   }
@@ -175,7 +176,7 @@ async function remove() {
     resetNew()
     msg.value = '预设已删除'
   } catch (err) {
-    msg.value = String((err as Error).message || err)
+    msg.value = errorText(err)
   } finally {
     busy.value = false
   }
@@ -379,7 +380,7 @@ async function remove() {
 }
 
 .sub {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--text-dim);
 }
 

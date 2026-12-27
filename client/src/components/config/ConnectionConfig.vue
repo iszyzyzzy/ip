@@ -6,6 +6,7 @@ import { Eye, EyeOff, PlugZap, RefreshCw, Save, Unplug } from 'lucide-vue-next'
 import { useInputController } from '@/lib/input-controller'
 import { clientConfig, saveClientConfig } from '@/lib/settings'
 import { useWanClient } from '@/lib/wan-client'
+import { errorText } from '@/lib/display'
 
 const wan = useWanClient()
 const input = useInputController()
@@ -17,7 +18,7 @@ async function refreshMics() {
   try {
     const devices = await navigator.mediaDevices.enumerateDevices()
     microphones.value = devices.filter(d => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default')
-  } catch (err) { micError.value = String(err) }
+  } catch { micError.value = '无法读取麦克风列表，请检查设备连接。' }
 }
 async function requestMicrophones() {
   micError.value = ''
@@ -25,7 +26,7 @@ async function requestMicrophones() {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
     stream.getTracks().forEach(t => t.stop())
     await refreshMics()
-  } catch (err) { micError.value = String(err) }
+  } catch { micError.value = '无法使用麦克风，请检查设备连接和麦克风权限。' }
 }
 async function changeMic(event: Event) {
   const select = event.target as HTMLSelectElement
@@ -37,7 +38,7 @@ async function changeMic(event: Event) {
     await saveClientConfig({ microphone_device_id: id })
   } catch (err) {
     select.value = clientConfig.microphone_device_id
-    micError.value = String(err)
+    micError.value = errorText(err)
   } finally { changingMic.value = false }
 }
 onMounted(() => {
@@ -68,7 +69,7 @@ async function queryRobots() {
     await saveClientConfig()
     await wan.refreshRobots()
   } catch (err) {
-    localMsg.value = String((err as Error).message || err)
+    localMsg.value = errorText(err)
   }
 }
 
@@ -84,7 +85,7 @@ async function saveRobotConfig() {
     await wan.loadConfig()
     localMsg.value = '车端配置已保存'
   } catch (err) {
-    localMsg.value = String((err as Error).message || err)
+    localMsg.value = errorText(err)
   } finally {
     savingRobotCfg.value = false
   }
@@ -96,37 +97,41 @@ async function saveRobotConfig() {
     <!-- 公网信令与操作员认证 -->
     <section class="dv-card panel-block">
       <div class="dv-section-title">
-        <span>公网信令连接</span>
-        <span class="dv-pill" :class="wan.online.value ? 'ok' : 'warn'">{{ wan.statusMessage.value }}</span>
+        <span>车辆连接</span>
+        <span v-if="wan.online.value" class="dv-pill ok">{{ wan.statusMessage.value }}</span>
       </div>
 
       <div v-if="localMsg" class="msg-banner">{{ localMsg }}</div>
 
-      <div class="form-grid">
-        <label class="field">
-          信令服务地址
-          <input v-model="clientConfig.signal_url" class="dv-input mono" />
-        </label>
+      <details @toggle="showToken = false">
+        <summary>连接参数 · {{ clientConfig.robot_id || '未选择车辆' }}</summary>
+        <div class="form-grid">
+          <label class="field">
+            服务器地址
+            <input v-model="clientConfig.signal_url" class="dv-input mono" />
+          </label>
 
-        <label class="field">
-          车辆 ID
-          <input v-model="clientConfig.robot_id" class="dv-input mono" />
-        </label>
+          <label class="field">
+            车辆 ID
+            <input v-model="clientConfig.robot_id" class="dv-input mono" />
+          </label>
 
-        <label class="field span-2">
-          操作员 Token
-          <div class="token-row">
-            <input
-              v-model="clientConfig.operator_token"
-              :type="showToken ? 'text' : 'password'"
-              class="dv-input mono"
-            />
-            <button type="button" class="dv-btn dv-btn-sm" @click="showToken = !showToken">
-              <component :is="showToken ? EyeOff : Eye" :size="14" />
-            </button>
-          </div>
-        </label>
-      </div>
+          <label class="field span-2">
+            操作员令牌
+            <div class="token-row">
+              <input
+                v-model="clientConfig.operator_token"
+                :type="showToken ? 'text' : 'password'"
+                autocomplete="off"
+                class="dv-input mono"
+              />
+            <button type="button" class="dv-btn dv-btn-sm" :aria-label="showToken ? '隐藏令牌' : '显示令牌'" @click="showToken = !showToken" @blur="showToken = false">
+                <component :is="showToken ? EyeOff : Eye" :size="14" />
+              </button>
+            </div>
+          </label>
+        </div>
+      </details>
 
       <div class="actions-row">
         <button class="dv-btn dv-btn-ok" :disabled="wan.busy.value" @click="saveAndConnect">
@@ -152,15 +157,12 @@ async function saveRobotConfig() {
           <span class="dv-pill" :class="r.online ? (r.busy ? 'warn' : 'ok') : 'danger'">
             {{ r.online ? (r.busy ? '占用中' : '在线空闲') : '离线' }}
           </span>
-          <span class="mono cap">
-            图:{{ r.capabilities?.video ? 'Y' : 'N' }}
-            麦:{{ r.capabilities?.mic ? 'Y' : 'N' }}
-            声:{{ r.capabilities?.audio ? 'Y' : 'N' }}
+          <span class="cap">
+            {{ [r.capabilities?.video && '图传', r.capabilities?.mic && '拾音', r.capabilities?.audio && '播放'].filter(Boolean).join(' · ') }}
           </span>
         </div>
       </div>
     </section>
-    <SshRescue />
     <OnboardSettings />
 
     <!-- 桌面端操控与音频设置 -->
@@ -266,7 +268,7 @@ async function saveRobotConfig() {
             <input v-model.number="robotDraft.chassis.max_steering_rad" type="number" step="0.05" min="0.01" max="1.571" class="dv-input mono" />
           </label>
           <label class="field">
-            ALSA 扬声器设备
+            扬声器设备
             <input v-model="robotDraft.audio.device" class="dv-input mono" />
           </label>
           <label class="check-item inline-check">
@@ -286,6 +288,7 @@ async function saveRobotConfig() {
       </template>
     </section>
 
+    <SshRescue />
   </div>
 </template>
 
@@ -311,6 +314,14 @@ async function saveRobotConfig() {
   gap: 10px;
 }
 
+summary {
+  width: fit-content;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+details .form-grid { margin-top: 12px; }
+
 .gear-speed-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -325,7 +336,7 @@ async function saveRobotConfig() {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-dim);
 }
 
@@ -355,7 +366,7 @@ async function saveRobotConfig() {
   border-radius: 4px;
   background: rgba(4, 18, 44, 0.72);
   cursor: pointer;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .robot-chip.selected {
@@ -364,7 +375,7 @@ async function saveRobotConfig() {
 }
 
 .cap {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--text-dim);
 }
 
@@ -392,12 +403,12 @@ async function saveRobotConfig() {
   border: 1px solid rgba(0, 216, 255, 0.45);
   background: rgba(8, 42, 92, 0.7);
   border-radius: 3px;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--cyan-bright);
 }
 
 .empty-tip {
   color: var(--text-dim);
-  font-size: 12px;
+  font-size: 13px;
 }
 </style>

@@ -128,7 +128,7 @@ export function evalCurveWeight(
 export const CURVE_TEMPLATES: { id: string, label: string, keyframes: CurveKeyframe[] }[] = [
   {
     id: 'linear',
-    label: '线性匀速 (Linear)',
+    label: '线性匀速',
     keyframes: [
       { t: 0, v: 0, in_t: 0, in_v: 0, out_t: 0.25, out_v: 0.25 },
       { t: 1, v: 1, in_t: 0.75, in_v: 0.75, out_t: 1, out_v: 1 },
@@ -136,7 +136,7 @@ export const CURVE_TEMPLATES: { id: string, label: string, keyframes: CurveKeyfr
   },
   {
     id: 'easeInOut',
-    label: '标准缓入缓出 (Ease In-Out)',
+    label: '标准缓入缓出',
     keyframes: [
       { t: 0, v: 0, in_t: 0, in_v: 0, out_t: 0.42, out_v: 0 },
       { t: 1, v: 1, in_t: 0.58, in_v: 1, out_t: 1, out_v: 1 },
@@ -144,7 +144,7 @@ export const CURVE_TEMPLATES: { id: string, label: string, keyframes: CurveKeyfr
   },
   {
     id: 'strongSCurve',
-    label: '强力柔顺起步收尾 (AE 75/75)',
+    label: '平缓起步与收尾',
     keyframes: [
       { t: 0, v: 0, in_t: 0, in_v: 0, out_t: 0.75, out_v: 0 },
       { t: 1, v: 1, in_t: 0.25, in_v: 1, out_t: 1, out_v: 1 },
@@ -152,7 +152,7 @@ export const CURVE_TEMPLATES: { id: string, label: string, keyframes: CurveKeyfr
   },
   {
     id: 'easeOut',
-    label: '急启缓停 (Ease Out)',
+    label: '急启缓停',
     keyframes: [
       { t: 0, v: 0, in_t: 0, in_v: 0, out_t: 0.16, out_v: 0.8 },
       { t: 1, v: 1, in_t: 0.35, in_v: 1, out_t: 1, out_v: 1 },
@@ -160,7 +160,7 @@ export const CURVE_TEMPLATES: { id: string, label: string, keyframes: CurveKeyfr
   },
   {
     id: 'easeIn',
-    label: '蓄力缓启 (Ease In)',
+    label: '缓慢起步',
     keyframes: [
       { t: 0, v: 0, in_t: 0, in_v: 0, out_t: 0.65, out_v: 0 },
       { t: 1, v: 1, in_t: 0.85, in_v: 0.2, out_t: 1, out_v: 1 },
@@ -168,7 +168,7 @@ export const CURVE_TEMPLATES: { id: string, label: string, keyframes: CurveKeyfr
   },
   {
     id: 'midHold',
-    label: '两段式·中段微停 (3点)',
+    label: '两段式 · 中途短停',
     keyframes: [
       { t: 0, v: 0, in_t: 0, in_v: 0, out_t: 0.16, out_v: 0 },
       { t: 0.5, v: 0.52, in_t: 0.3, in_v: 0.52, out_t: 0.72, out_v: 0.52 },

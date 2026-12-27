@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorText } from '@/lib/display'
 import { computed, ref, watch } from 'vue'
 import PoseView from '@/components/PoseView.vue'
 import { usePoseFeedback } from '@/lib/pose'
@@ -43,7 +44,7 @@ async function move() {
   try {
     await wan.setTargets({ waist: { yaw_rad: angle.value, duration_ms: Math.round(props.seconds * 1000) } })
     emit('moved')
-  } catch (err) { error.value = String(err) }
+  } catch (err) { error.value = errorText(err) }
   finally { busy.value = false }
 }
 </script>

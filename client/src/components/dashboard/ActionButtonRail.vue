@@ -26,7 +26,7 @@ function cancel() {
     <dv-border-box-13 :color="['#00d8ff', '#1d6fff']">
       <div class="rail-inner">
         <div class="dv-section-title">
-          <span>动作按钮</span>
+          <span>动作列表</span>
           <button
             class="dv-btn dv-btn-sm"
             :disabled="!wan.online.value"
@@ -37,10 +37,9 @@ function cancel() {
           </button>
         </div>
 
-        <div class="run-status">
-          <span class="status-label">{{ runningName ? `执行中：${runningName}` : '动作空闲' }}</span>
+        <div v-if="runningName" class="run-status">
+          <span class="status-label" :title="runningName">执行中：{{ runningName }}</span>
           <button
-            v-if="runningName"
             class="dv-btn dv-btn-danger dv-btn-sm"
             :disabled="!wan.controlling.value"
             @click="cancel"
@@ -51,7 +50,7 @@ function cancel() {
 
         <div class="action-list dv-scroll">
           <div v-if="!activeActions.length" class="empty-tip">
-            {{ wan.online.value ? '暂无预设或序列，请在配置后台添加' : '连接车辆后加载动作按钮' }}
+            {{ wan.online.value ? '请在配置中添加动作预设或序列' : '连接车辆后查看可用动作' }}
           </div>
           <button
             v-for="item in activeActions"
@@ -61,7 +60,7 @@ function cancel() {
             :disabled="!canRun"
             @click="triggerAction(item.action.name)"
           >
-            <span class="action-name">{{ item.action.name }}</span>
+            <span class="action-name" :title="item.action.name">{{ item.action.name }}</span>
             <span class="action-kind mono">
               {{ item.action.preset ? '预设' : item.action.sequence ? `${item.action.sequence.steps.length}步` : '动作' }}
               <Play :size="12" />
@@ -97,7 +96,7 @@ function cancel() {
   border-radius: 3px;
   border: 1px solid rgba(0, 216, 255, 0.24);
   background: rgba(5, 22, 52, 0.72);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .status-label {
@@ -133,14 +132,14 @@ function cancel() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .action-kind {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--cyan-bright);
   flex-shrink: 0;
 }
@@ -149,7 +148,7 @@ function cancel() {
   padding: 24px 8px;
   text-align: center;
   color: var(--text-dim);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.5;
 }
 </style>

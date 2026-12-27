@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, shallowRef, watch } from 'vue'
+import { Box } from 'lucide-vue-next'
 import { usePoseFeedback, type Pose } from '@/lib/pose'
 import { createPoseCorrection } from '@/lib/pose-correction'
 import { commandPose } from '@/lib/command-pose'
@@ -43,16 +44,16 @@ const status = computed(() => {
   <div class="model-box">
     <div class="dv-section-title">
       <span>整机姿态</span>
-      <span class="status" :class="{ warning: affected.length }" :title="hint" role="status">{{ status }}</span>
+      <span class="status" :class="{ warning: affected.length }" :title="pending || wan.demo.value ? undefined : hint" role="status">{{ status }}</span>
     </div>
-    <dv-loading v-if="pending" class="loading">加载中…</dv-loading>
+    <div v-if="pending" class="waiting"><Box :size="44" :stroke-width="1.2" /></div>
     <PoseView v-else show-frame-switch direct :pose="pose" :eyes="devices?.eyes" />
   </div>
 </template>
 
 <style scoped>
 .model-box { display: flex; flex-direction: column; min-height: 0; }
-.loading { flex: 1; min-height: 0; color: var(--text-dim); }
-.status { color: var(--text-dim); font-size: 12px; font-weight: normal; }
+.waiting { display: grid; place-items: center; flex: 1; color: var(--border-glow); }
+.status { color: var(--text-dim); font-size: 13px; font-weight: normal; overflow-wrap: anywhere; }
 .status.warning { color: #ffb347; font-weight: 700; }
 </style>

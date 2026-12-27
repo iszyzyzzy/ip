@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useWanClient } from '@/lib/wan-client'
+import { errorText } from '@/lib/display'
 const wan = useWanClient()
 const size = ref('640x480'), fps = ref(15), mic = ref('configured')
 const codecs = [
-  { id: 'vp8', label: 'VP8', hint: '原编码。弱 4G 先用原码率，画面稳定后再逐档提高。' },
-  { id: 'h264', label: 'H.264', hint: '低延迟 x264，最高 720p。自动码率随 720p 帧率提高，弱网建议先用 15 FPS。' },
-  { id: 'vp9', label: 'VP9', hint: '更侧重压缩效率，车端负荷较高。建议先试 15 FPS。' },
+  { id: 'vp8', label: 'VP8', hint: '网络较弱时，建议使用自动码率。' },
+  { id: 'h264', label: 'H.264', hint: '低延迟，最高支持 720p。网络较弱时建议选择 15 FPS。' },
+  { id: 'vp9', label: 'VP9', hint: '压缩效率较高，车端负荷也较高。建议从 15 FPS 开始。' },
 ] as const
 type Codec = typeof codecs[number]['id']
 const codec = ref<Codec>('vp8'), bitrate = ref(0)
@@ -49,7 +50,7 @@ async function readMedia() {
     codec.value = c.codec ?? 'vp8'
     bitrate.value = c.bitrate_kbps ?? 0
     ready.value = true
-  } catch (e) { mediaMsg.value = String(e) }
+  } catch (e) { mediaMsg.value = errorText(e) }
   finally { loading.value = false }
 }
 watch(wan.rpcReady, async online => {
@@ -62,7 +63,7 @@ watch(wan.rpcReady, async online => {
     if (wan.demo.value) return
     const n = await wan.rpc('get_uplink')
     ssid.value = n.ssid; prefer.value = n.prefer; saved.value = n.saved
-  } catch (e) { netMsg.value = String(e) }
+  } catch (e) { netMsg.value = errorText(e) }
 }, { immediate: true })
 async function saveMedia() {
   saving.value = true
@@ -70,14 +71,14 @@ async function saveMedia() {
     const encoding = canEncode.value ? { codec: codec.value, bitrate_kbps: bitrate.value } : {}
     await wan.rpc('set_capture', {size: size.value, fps: fps.value, mic: mic.value, ...encoding})
     mediaMsg.value = wan.demo.value ? '已更新本次演示设置。' : '已保存，驻车后断开并重新连接即可生效。'
-  } catch (e) { mediaMsg.value = String(e) } finally { saving.value = false }
+  } catch (e) { mediaMsg.value = errorText(e) } finally { saving.value = false }
 }
 async function saveNet() {
   saving.value = true
   try {
     await wan.rpc('set_uplink', {ssid: ssid.value, password: password.value, prefer: prefer.value})
     password.value = ''; netMsg.value = '车端已接受配置。若会话中断，请重新连接。'
-  } catch (e) { netMsg.value = String(e) } finally { saving.value = false }
+  } catch (e) { netMsg.value = errorText(e) } finally { saving.value = false }
 }
 </script>
 <template>
@@ -97,9 +98,9 @@ async function saveNet() {
           <option v-for="n in [480,720,1200,1500,1800,2400,3000,4000,6000]" :key="n" :value="n">{{ mbps(n) }}</option>
         </select>
       </label>
-      <p class="rate">{{ boost ? 'Wi-Fi / 4G' : '目标' }} {{ mbps(rate) }}<template v-if="boost"> · 维护网线 30 FPS / {{ mbps(rate * 2) }}</template></p>
+      <p class="rate">{{ boost ? 'Wi-Fi / 4G' : '目标码率' }} {{ mbps(rate) }}<template v-if="boost"> · 有线连接 30 FPS / {{ mbps(rate * 2) }}</template></p>
     </div>
-    <p v-else-if="ready">车端 robot-link 更新后可选择编码与码率。</p>
+    <p v-else-if="ready">更新车端软件后可调整编码和码率。</p>
     <label>图传分辨率<select v-model="size" class="dv-input"><option v-for="s in ['640x480','800x600','1280x720','1920x1080']" :key="s" :value="s">{{ s.replace('x',' × ') }}</option></select></label>
     <label>输出帧率<select v-model.number="fps" class="dv-input"><option v-for="n in [10,15,20,30]" :key="n" :value="n">{{n}} FPS</option></select></label>
     <label>回传拾音<select v-model="mic" class="dv-input"><option value="configured">车端默认</option><option value="external">独立麦克风</option><option value="camera">摄像头麦克风</option><option value="mix">两支麦克风混音</option></select></label>
@@ -112,14 +113,14 @@ async function saveNet() {
     <div class="dv-section-title">车端联网</div>
     <label>Wi-Fi 名称<input v-model="ssid" class="dv-input" list="known-wifi" autocomplete="off"><datalist id="known-wifi"><option v-for="s in saved" :key="s">{{s}}</option></datalist></label>
     <label>Wi-Fi 密码<input v-model="password" class="dv-input" type="password" placeholder="已有网络留空不修改" autocomplete="new-password"></label>
-    <label>两路都通时优先<select v-model="prefer" class="dv-input"><option value="wifi">Wi-Fi</option><option value="cellular">4G</option></select></label>
+    <label>优先使用的网络<select v-model="prefer" class="dv-input"><option value="wifi">Wi-Fi</option><option value="cellular">4G</option></select></label>
     <button class="dv-btn" :disabled="!wan.controlling.value || !ssid || saving" @click="saveNet">应用网络设置</button>
     <p>{{netMsg || '切换网络可能短暂断开遥控。'}}</p>
   </section>
 </div>
 </template>
 <style scoped>
-.onboard-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+.onboard-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;font-size:14px}
 .encoding { display: grid; gap: 8px; }
 .choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .choices .dv-btn { width: 100%; justify-content: center; }

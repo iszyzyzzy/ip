@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { Play, Plus, Square, Trash2 } from 'lucide-vue-next'
+import { curveLabels } from '@/lib/display'
 import {
   CURVE_TEMPLATES,
   clamp,
@@ -384,19 +385,14 @@ const selectedKf = computed(() => keyframes.value[selectedIdx.value] ?? keyframe
           {{ inheritedLabel }}
         </button>
         <button
-          v-for="item in [
-            { value: 'SERVO_NATIVE', label: '舵机原生' },
-            { value: 'S_CURVE', label: '三次 S 曲线' },
-            { value: 'S_CURVE_STRONG', label: '强 S 曲线' },
-            { value: 'CUSTOM', label: 'AE 自定义曲线' },
-          ]"
-          :key="item.value"
+          v-for="(label, mode) in curveLabels"
+          :key="mode"
           type="button"
           class="dv-btn dv-btn-sm"
-          :class="{ active: !isInherited && activeCurveMode === item.value }"
-          @click="selectMode(item.value)"
+          :class="{ active: !isInherited && activeCurveMode === mode }"
+          @click="selectMode(mode)"
         >
-          {{ item.label }}
+          {{ label }}
         </button>
       </div>
 
@@ -406,12 +402,12 @@ const selectedKf = computed(() => keyframes.value[selectedIdx.value] ?? keyframe
           class="dv-select tpl-select"
           @change="applyTemplate(($event.target as HTMLSelectElement).value); ($event.target as HTMLSelectElement).value = ''"
         >
-          <option value="">载入 AE 缓动模板…</option>
+          <option value="">选择缓动模板…</option>
           <option v-for="t in CURVE_TEMPLATES" :key="t.id" :value="t.id">{{ t.label }}</option>
         </select>
 
         <button type="button" class="dv-btn dv-btn-sm" :class="{ active: showSamples }" @click="showSamples = !showSamples">
-          40ms采样
+          40 ms 采样
         </button>
         <button type="button" class="dv-btn dv-btn-sm" :class="{ active: showVelocity }" @click="showVelocity = !showVelocity">
           速度线
@@ -595,13 +591,12 @@ const selectedKf = computed(() => keyframes.value[selectedIdx.value] ?? keyframe
         <div class="gauge-track">
           <div class="gauge-dot" :style="{ bottom: `${previewWeight * 100}%` }" />
         </div>
-        <span class="gauge-label">模拟位移</span>
+        <span class="gauge-label">位移</span>
       </div>
     </div>
 
     <div v-if="curveValidationError" class="err-line">{{ curveValidationError }}</div>
 
-    <!-- AE 关键帧坐标微调与增删栏 -->
     <div v-if="isCustom" class="kf-inspector">
       <div class="kf-actions">
         <span class="mono">
@@ -610,7 +605,7 @@ const selectedKf = computed(() => keyframes.value[selectedIdx.value] ?? keyframe
           <template v-else-if="selectedIdx === keyframes.length - 1">（终点锁定）</template>
         </span>
         <button type="button" class="dv-btn dv-btn-sm" :disabled="keyframes.length >= 16" @click="addKeyframeAt()">
-          <Plus :size="12" /> 打点新增帧
+          <Plus :size="12" /> 添加关键帧
         </button>
         <button
           type="button"
@@ -760,7 +755,7 @@ const selectedKf = computed(() => keyframes.value[selectedIdx.value] ?? keyframe
 
 .axis-labels text {
   fill: var(--text-dim);
-  font-size: 10px;
+  font-size: 15px;
 }
 
 .kf-dot {
@@ -797,7 +792,7 @@ const selectedKf = computed(() => keyframes.value[selectedIdx.value] ?? keyframe
   border: 1px solid rgba(0, 216, 255, 0.22);
   border-radius: 4px;
   background: rgba(3, 14, 34, 0.78);
-  font-size: 11px;
+  font-size: 13px;
   color: var(--cyan-bright);
 }
 
@@ -823,7 +818,7 @@ const selectedKf = computed(() => keyframes.value[selectedIdx.value] ?? keyframe
 }
 
 .gauge-label {
-  font-size: 10px;
+  font-size: 13px;
   color: var(--text-dim);
 }
 
@@ -852,12 +847,6 @@ const selectedKf = computed(() => keyframes.value[selectedIdx.value] ?? keyframe
   font-size: 12px;
 }
 
-.hint {
-  margin-left: auto;
-  color: var(--text-dim);
-  font-size: 11px;
-}
-
 .num-grid {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -868,7 +857,7 @@ const selectedKf = computed(() => keyframes.value[selectedIdx.value] ?? keyframe
   display: flex;
   flex-direction: column;
   gap: 3px;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--text-dim);
 }
 </style>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { useWanClient } from '@/lib/wan-client'
+import { errorText } from '@/lib/display'
 
 const wan = useWanClient()
 const settings = ref({ url: '', model: '', prompt: '', tts: 'xfyun', wake_word: '', has_key: false,
@@ -24,8 +25,8 @@ async function sync(save = false) {
     loaded.value = true
     clearKey.value = false
     key.value = ''
-    if (save) msg.value = wan.demo.value ? '演示设置已更新，不会调用接口' : '已保存，下一轮对话生效'
-  } catch (err) { msg.value = String(err) }
+    if (save) msg.value = wan.demo.value ? '已保存，仅本次演示有效' : '已保存，下一轮对话生效'
+  } catch (err) { msg.value = errorText(err) }
   finally { busy.value = false }
 }
 
@@ -42,12 +43,8 @@ watch(wan.rpcReady, online => {
       车载语音问答
       <button class="dv-btn dv-btn-sm" type="button" :disabled="busy || !wan.rpcReady.value" @click="sync()">重新读取</button>
     </div>
-    <p v-if="!wan.online.value">连接车辆后可读取车端设置。</p>
-    <fieldset :disabled="busy || !loaded">
-      <label class="wide">对话接口 · OpenAI 兼容 SSE
-        <input class="dv-input mono" type="url" required v-model.trim="settings.url" placeholder="https://服务地址/v1/chat/completions" />
-      </label>
-      <label>模型名称<input required class="dv-input" v-model.trim="settings.model" placeholder="模型或知识库应用 ID" /></label>
+    <p v-if="!loaded && !msg">{{ wan.online.value ? '正在读取语音设置…' : '连接车辆后可设置语音和唤醒词。' }}</p>
+    <fieldset v-if="loaded" :disabled="busy">
       <label>语音合成服务
         <select class="dv-select" v-model="settings.tts">
           <option value="local">车载本地</option><option value="xfyun">讯飞</option>
@@ -57,8 +54,8 @@ watch(wan.rpcReady, online => {
       <template v-if="settings.voices">
         <label v-if="settings.tts === 'local'">本地音色
           <select class="dv-select" v-model="settings.voices.local">
-            <option value="">自动 · 中文优先使用 Paddle</option>
-            <option v-for="n in settings.speakers" :key="n" :value="String(n - 1)">Kokoro · {{ n - 1 }}</option>
+            <option value="">自动选择</option>
+            <option v-for="n in settings.speakers" :key="n" :value="String(n - 1)">本地音色 {{ n - 1 }}</option>
           </select>
         </label>
         <label v-else>音色 ID
@@ -69,13 +66,22 @@ watch(wan.rpcReady, online => {
         </label>
       </template>
       <p v-else>更新车端语音服务后可修改音色和唤醒词。</p>
-      <label v-if="!wan.demo.value">接口密钥<input v-model="key" class="dv-input" type="password" autocomplete="new-password"
-        :placeholder="settings.has_key && savedUrl === settings.url ? '留空保留原密钥' : '无鉴权服务可留空'" /></label>
-      <label v-if="!wan.demo.value" class="clear"><input type="checkbox" v-model="clearKey" :disabled="!!key || !settings.has_key" />移除保存的密钥</label>
-      <label class="wide">系统提示词<textarea class="dv-input" rows="6" maxlength="2000" v-model="settings.prompt"></textarea></label>
+      <details class="wide">
+        <summary>对话服务设置</summary>
+        <div class="service">
+          <label class="wide">服务地址（兼容 OpenAI 流式接口）
+            <input class="dv-input mono" type="url" required v-model.trim="settings.url" />
+          </label>
+          <label>模型名称<input required class="dv-input" v-model.trim="settings.model" placeholder="模型或知识库应用 ID" /></label>
+          <label v-if="!wan.demo.value">接口密钥<input v-model="key" class="dv-input" type="password" autocomplete="new-password"
+            :placeholder="settings.has_key && savedUrl === settings.url ? '留空保留原密钥' : '无鉴权服务可留空'" /></label>
+          <label v-if="!wan.demo.value" class="clear wide"><input type="checkbox" v-model="clearKey" :disabled="!!key || !settings.has_key" />移除保存的密钥</label>
+          <label class="wide">系统提示词<textarea class="dv-input" rows="6" maxlength="2000" v-model="settings.prompt"></textarea></label>
+        </div>
+      </details>
     </fieldset>
     <div class="actions">
-      <button class="dv-btn dv-btn-ok" :disabled="!loaded || !wan.controlling.value || busy">{{ wan.demo.value ? '保存演示设置' : '保存到车端' }}</button>
+      <button v-if="loaded" class="dv-btn dv-btn-ok" :disabled="!wan.controlling.value || busy">{{ wan.demo.value ? '保存演示设置' : '保存到车端' }}</button>
       <span role="status">{{ msg }}</span>
     </div>
   </form>
@@ -83,7 +89,9 @@ watch(wan.rpcReady, online => {
 
 <style scoped>
 .ai { padding: 20px; height: 100%; font-size: 14px; }
-fieldset { border: 0; padding: 0; margin: 24px 0; display: grid; gap: 20px; grid-template-columns: 1fr 1fr; }
+fieldset, .service { border: 0; padding: 0; margin: 20px 0; display: grid; gap: 18px; grid-template-columns: 1fr 1fr; }
+.service { margin-bottom: 0; }
+summary { width: fit-content; cursor: pointer; color: var(--cyan-bright); }
 label { display: grid; gap: 8px; }
 .wide { grid-column: 1 / -1; }
 .clear, .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
