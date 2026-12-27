@@ -19,7 +19,7 @@ function angles(target: Targets): Angles {
   return result
 }
 
-// 大屏只展示指令推算值，不能将预览回写给示教、标定或运动控制。
+// 实测修正只作用于大屏显示，不能改变后续动作的推算起点。
 export const commandPose = shallowRef<Angles>({})
 let frame = 0
 let playing = ''

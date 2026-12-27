@@ -5,7 +5,7 @@ import { indices } from './joints'
 
 export type Pose = Record<string, number>
 
-export function usePoseFeedback() {
+export function usePoseFeedback(rawArms = false) {
   const wan = useWanClient()
   const pending = computed(() => {
     if (!wan.online.value) return wan.busy.value || wan.reconnecting.value ? '正在连接…' : '未连接车辆'
@@ -19,25 +19,33 @@ export function usePoseFeedback() {
   const samples = new Map<string, { angle: number, time: number, candidate?: number }>()
   watch([pending, wan.configRevision], () => samples.clear())
 
-  const pose = computed(() => {
+  const feedback = computed(() => {
     const d = devices.value
     const angles: Pose = {}
-    if (!d) return angles
+    const times: Pose = {}
+    if (!d) return { angles, times }
     for (const [name, key] of [['yaw', 'gm6020'], ['pitch', 'dm4310']]) {
       const motor = d.neck?.[key]
       if (Number.isFinite(motor?.joint_position_rad) && motor.feedback_age_ms != null && motor.feedback_age_ms <= 500) {
         angles[name] = motor.joint_position_rad
+        times[name] = motor.feedback_time
       }
     }
     const waist = d.waist
     if (waist?.online && Number.isFinite(waist.joint_position_rad)) {
       angles.waist = waist.joint_position_rad
+      times.waist = waist.feedback_time
     }
     for (const side of ['left_arm', 'right_arm']) {
       for (const i of indices) {
         const j = d[side]?.[i]
         if (!Number.isFinite(j?.position_rad) || j.error) continue
         const key = side + i
+        times[key] = j.feedback_time
+        if (rawArms) {
+          angles[key] = j.position_rad
+          continue
+        }
         const prev = samples.get(key)
         const angle = j.position_rad
         if (!prev || wan.demo.value || wan.state.value?.action || !Number.isFinite(j.feedback_time)) {
@@ -62,7 +70,8 @@ export function usePoseFeedback() {
         if (Number.isFinite(angle)) angles['wheel' + i] = angle
       }
     }
-    return angles
+    return { angles, times }
   })
-  return { devices, pose, pending }
+  const pose = computed(() => feedback.value.angles)
+  return { devices, pose, pending, feedback }
 }
