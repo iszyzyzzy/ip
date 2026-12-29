@@ -6,9 +6,9 @@ After=network-online.target robotd.service robot-remote.service
 
 [Service]
 User=iprpi
-SupplementaryGroups=input video
+SupplementaryGroups=input video audio
 EnvironmentFile=/etc/robot-wan/link.env
-ExecStart=/opt/robot-wan/bin/robot-link --signal wss://robot.example.com/v1/signal --robot-id car-01
+ExecStart=/opt/robot-wan/bin/robot-link --signal wss://robot.example.com/robot/v1/signal --robot-id car-01
 Restart=on-failure
 RestartSec=2
 

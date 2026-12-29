@@ -1,3 +1,5 @@
+export type ConfigShortcut = 'presets' | 'sequences' | 'head' | 'navigation'
+
 export type ChassisMode = 'ACKERMANN' | 'CRAB' | 'SPIN' | 'PARK'
 
 export type MotionCurveType = 'SERVO_NATIVE' | 'S_CURVE' | 'S_CURVE_STRONG' | 'CUSTOM'
@@ -65,6 +67,7 @@ export interface RobotState {
   stopped: boolean
   latched: boolean
   owner: string
+  teaching_mask?: number
   lease_remaining_ms: number
   action: string
   fault: string
@@ -74,8 +77,25 @@ export interface RobotState {
 }
 
 export interface StateSnapshot {
+  dual?: boolean
   seq: number
   epoch: string
+  arm_stream?: { tick: number, dropped: number, error: string }
+  nav?: {
+    active: boolean
+    connected: boolean
+    pose?: { position: { x: number, y: number }, angle: number }
+    work?: {
+      mapName: string
+      robotStatus?: number
+      robotMapStatus?: number
+      robotNavActionStatus?: number
+      robotNavDetailStatusText: string
+      robotNavActionStatusText: string
+    }
+    tools?: boolean
+    mapping?: { pending: string, message: string, operation?: string, success?: boolean }
+  }
   dropped_drive: number
   video: MediaPhase
   mic: MediaPhase
@@ -117,6 +137,7 @@ export interface ActionPreset {
     eye_expression?: string
     left_arm?: { joint_rad: number[], duration_ms: number }
     right_arm?: { joint_rad: number[], duration_ms: number }
+    waist?: { yaw_rad: number, duration_ms: number }
     neck?: { yaw_rad?: number, pitch_rad?: number }
   }
 }
@@ -137,14 +158,6 @@ export interface ActionRecord {
     preset?: ActionPreset
     sequence?: ActionSequence
   }
-}
-
-export interface GamepadStatus {
-  device: string
-  error: string
-  controlling: boolean
-  held: string[]
-  bindings: Record<string, string>
 }
 
 export type SpeedGear = 'low' | 'mid' | 'high'
@@ -172,8 +185,11 @@ export interface ClientConfig {
 export interface RtcStatsSummary {
   rttMs: number | null
   candidateType: string
+  iceAddress: string
+  videoCodec: string
   videoFps: number | null
   videoWidth: number | null
   videoHeight: number | null
   bitrateKbps: number | null
+  videoBufferMs: number | null
 }

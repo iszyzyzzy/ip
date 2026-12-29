@@ -1,4 +1,5 @@
 #include "board.h"
+#include "motor.h"
 
 FDCAN_HandleTypeDef board_can[CAN_CHANNELS];
 
@@ -45,6 +46,34 @@ static void clock_init(void)
     HAL_RCCEx_CRSConfig(&crs);
 }
 
+static uint32_t beep_start;
+static uint8_t beep_count;
+
+void board_beep(uint8_t count)
+{
+    __HAL_RCC_TIM12_CLK_ENABLE();
+    TIM12->PSC=HAL_RCC_GetPCLK1Freq()*2U/1000000U-1U;
+    TIM12->ARR=499;
+    TIM12->CCMR1=TIM_CCMR1_OC2M_1|TIM_CCMR1_OC2M_2;
+    TIM12->CCR2=125;
+    TIM12->CCER=TIM_CCER_CC2E;
+    TIM12->EGR=TIM_EGR_UG;
+    TIM12->CR1=TIM_CR1_CEN;
+    GPIO_InitTypeDef pin={.Pin=GPIO_PIN_15,.Mode=GPIO_MODE_AF_PP,.Alternate=GPIO_AF2_TIM12};
+    HAL_GPIO_Init(GPIOB,&pin);
+    beep_count=count;
+    beep_start=HAL_GetTick();
+}
+
+void board_beep_poll(void)
+{
+    /* 提示音不能阻塞 1 ms 电机闭环。 */
+    if (!beep_count) return;
+    uint32_t elapsed=HAL_GetTick()-beep_start;
+    if (elapsed>=beep_count*200U) beep_count=0;
+    TIM12->CCR2=beep_count && elapsed%200U<90U ? 125U : 0U;
+}
+
 void board_init(void)
 {
     clock_init();
@@ -52,7 +81,12 @@ void board_init(void)
     /* USB 不使用 DMA；所有缓冲区由 CPU 访问，可以直接启用 D-cache。 */
     SCB_EnableDCache();
     __HAL_RCC_GPIOB_CLK_ENABLE();
+    __HAL_RCC_GPIOC_CLK_ENABLE();
     __HAL_RCC_GPIOD_CLK_ENABLE();
+    /* XT30 的 CAN1、CAN2 电源分别由 PC14、PC13 使能；预置电平以免切换时关断。 */
+    GPIOC->BSRR=GPIO_PIN_14|GPIO_PIN_13;
+    GPIO_InitTypeDef power={.Pin=GPIO_PIN_14|GPIO_PIN_13,.Mode=GPIO_MODE_OUTPUT_PP};
+    HAL_GPIO_Init(GPIOC,&power);
     __HAL_RCC_FDCAN_CLK_ENABLE();
     RCC_PeriphCLKInitTypeDef periph={0};
     periph.PeriphClockSelection=RCC_PERIPHCLK_FDCAN;
@@ -138,14 +172,14 @@ uint8_t board_can_configure(unsigned ch,uint32_t nominal,uint32_t data_rate,uint
     init.AutoRetransmission=ENABLE;
     init.TransmitPause=DISABLE;
     init.ProtocolException=ENABLE;
-    /* 两个专用电机 Tx buffer 加上透传 FIFO，每路 644 word，三路独立分区。 */
+    /* 三个专用电机 Tx buffer 加上透传 FIFO，每路 662 word，三路独立分区。 */
     init.MessageRAMOffset=ch*704U;
     init.RxFifo0ElmtsNbr=16;
     init.RxFifo0ElmtSize=FDCAN_DATA_BYTES_64;
     init.RxFifo1ElmtSize=FDCAN_DATA_BYTES_64;
     init.RxBufferSize=FDCAN_DATA_BYTES_64;
     init.TxEventsNbr=16;
-    init.TxBuffersNbr=2;
+    init.TxBuffersNbr=MOTOR_COUNT;
     init.TxFifoQueueElmtsNbr=CAN_TX_SLOTS;
     init.TxFifoQueueMode=FDCAN_TX_FIFO_OPERATION;
     init.TxElmtSize=FDCAN_DATA_BYTES_64;

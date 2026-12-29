@@ -21,6 +21,10 @@ export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 }
 
+function requireDesktop() {
+  if (!isTauriRuntime()) throw new Error('请使用桌面客户端连接车辆。')
+}
+
 async function ensureListeners() {
   if (initialized || !isTauriRuntime()) return
   initialized = true
@@ -37,8 +41,7 @@ async function ensureListeners() {
       pending.delete(id)
       clearTimeout(waiter.timer)
       if (msg.type === 'error') {
-        const errMsg = msg.error?.message || msg.error?.code || '信令请求失败'
-        waiter.reject(new Error(`${msg.error?.code ? msg.error.code + ': ' : ''}${errMsg}`))
+        waiter.reject(new Error(msg.error?.message || '服务器请求失败，请重试。'))
       } else {
         waiter.resolve(msg)
       }
@@ -68,9 +71,7 @@ export function onSignalStatus(fn: StatusHandler): () => void {
 }
 
 export async function connectSignal(url: string, token: string): Promise<void> {
-  if (!isTauriRuntime()) {
-    throw new Error('当前非 Tauri 桌面环境，请使用 pnpm tauri dev 启动桌面客户端')
-  }
+  requireDesktop()
   await ensureListeners()
   await invoke('signal_connect', { url, token })
 }
@@ -87,7 +88,7 @@ export async function disconnectSignal(): Promise<void> {
 }
 
 export async function sendSignal(msg: Record<string, unknown>): Promise<void> {
-  if (!isTauriRuntime()) throw new Error('非 Tauri 环境')
+  requireDesktop()
   await invoke('signal_send', { payload: JSON.stringify(msg) })
 }
 
@@ -95,12 +96,12 @@ export async function requestSignal<T = any>(
   msg: Record<string, unknown>,
   timeoutMs = 8000,
 ): Promise<T> {
-  if (!isTauriRuntime()) throw new Error('非 Tauri 环境')
+  requireDesktop()
   const id = `sig-${++seqId}`
   return new Promise<T>((resolve, reject) => {
     const timer = window.setTimeout(() => {
       pending.delete(id)
-      reject(new Error(`信令请求 ${String(msg.type ?? '')} 超时`))
+      reject(new Error('服务器响应超时，请检查网络连接。'))
     }, timeoutMs)
     pending.set(id, { resolve, reject, timer })
     invoke('signal_send', { payload: JSON.stringify({ ...msg, id }) }).catch(err => {

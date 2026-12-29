@@ -23,6 +23,45 @@ sudo robot-network backup
 
 ## 调试与交付
 
+有线直连维修：在车上运行 `sudo sh install-wired-rescue.sh`。网线从电脑直连树莓派，
+电脑有线口设为 `192.168.77.2/30`（掩码 `255.255.255.252`），网关和 DNS 留空，
+用 `ssh iprpi@192.168.77.1` 登录。不需要路由器；eth0 原有 DHCP 配置保留。
+
+### 与松灵导航共用 eth0
+
+确认 `10.7.5.98` 未被占用，通过 Wi-Fi 或 4G 进入车端，在本目录运行
+`sudo sh install-navigation.sh`。它将 eth0 的首选配置切换为 `10.7.5.98/24`，
+保留独立的 rescue0，并且不给导航口设置默认路由。同步更新 `robot-network.py`
+（运行 `sudo sh install.sh`），避免底盘专线阻止 fallback 热点启动。
+`ip route get 10.7.5.99` 应显示 eth0 和源地址 10.7.5.98。
+
+- 用交换机同时接电脑、树莓派和底盘时，电脑可设 `10.7.5.97/24` 访问树莓派 .98 和底盘 .99；
+  需要有线救援时另配 `192.168.77.2/30`。两者网关、DNS 均留空。不能复用底盘 IP。
+- 只有一条线时，拔掉底盘再直连电脑，原救援地址照用，此时无导航链路。
+- 还原普通有线 DHCP：`sudo nmcli connection modify robot-navigation connection.autoconnect no`，
+  然后 `sudo nmcli connection down robot-navigation`，再启用原有线连接。
+
+场馆 Wi-Fi + USB 4G 双出口使用 `venue`。先保存场馆 Wi-Fi 并开启自动连接，确认 4G 能单独访问
+`https://www.zhouyi619.top/robot-wan/healthz`。在已安装上述网络服务的车上更新脚本并启用：
+
+```sh
+sudo install -m 755 robot-network.py /usr/local/sbin/robot-network
+sudo install -m 644 95-robot-uplink.conf /etc/NetworkManager/conf.d/
+sudo nmcli general reload conf
+sudo robot-network mode venue
+sudo systemctl start robot-network.service
+nmcli networking connectivity check
+nmcli -f GENERAL.DEVICE,GENERAL.IP4-CONNECTIVITY device show
+ip -4 route
+```
+
+两个出口同时保持连接。NetworkManager 每 2 秒分接口探测信令服务，单次超时 1 秒，对不通的出口降低路由优先级。
+这是出口探测周期，WebRTC 重连另需时间，不能用探测周期估算停车时间。
+两路都通时，采用默认配置的场馆 Wi-Fi 优先于 USB 4G。已有连接配置显式指定的 metric 优先于此默认值。
+场馆模式会在周期检查时恢复 wlan0 的自动连接。测试 4G 优先使用客户端调整出口优先级，保留 Wi-Fi 供 SSH 维护。
+新版客户端会在公网出口切换后自动重建遥控会话。场馆模式不会自动开启救援热点；若当前通过救援热点操作，
+切换此模式会断开热点。恢复原路由策略可移除 `95-robot-uplink.conf` 并重载 NetworkManager 配置。
+
 默认 `fallback`：优先使用原有有线或无线连接，连续失联 90 秒后开启热点。
 检查间隔为 30 秒，开机首次检查在 20 秒后，首次启动的救援热点通常在约两分钟内出现。
 有可用局域网地址就视为连通，不要求互联网访问。
@@ -63,6 +102,19 @@ sudo journalctl -u robot-network-prepare -u robot-network --no-pager -n 50
 sudo systemctl disable --now robot-network.timer
 sudo systemctl disable robot-network-prepare.service
 ```
+
+## EC200A 上电与掉线重拨
+
+车上已确认的 AT 口是 `/dev/ttyUSB2`。模块插好后运行一次：
+
+```sh
+sudo sh install-cellular.sh /dev/ttyUSB2
+```
+
+安装时记录该接口的 USB by-id 路径。开机 10 秒后开始检查，之后每 30 秒检查一次；
+模块晚插也会接入。USB 数据连接已建立时不重拨，断开时使用上下文 1 发起单次拨号。
+公网出口仍由 NetworkManager 按可达性选择。查看状态：`systemctl status robot-cellular.timer`；
+查看拨号日志：`journalctl -u robot-cellular -b`。
 
 ## 已知问题
 

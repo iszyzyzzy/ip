@@ -40,12 +40,15 @@ impl SignalManager {
 }
 
 fn format_connect_error(err: WsError) -> String {
-    if let WsError::Http(resp) = &err
-        && resp.status().as_u16() == 401
-    {
-        return "认证失败（401），请检查操作员 Token 是否正确".into();
+    match err {
+        WsError::Http(resp) if resp.status().as_u16() == 401 => {
+            "认证失败，请在连接参数中检查操作员令牌。".into()
+        }
+        WsError::Http(resp) => format!("服务器拒绝连接（{}），请检查服务器地址。", resp.status().as_u16()),
+        WsError::Tls(_) => "无法建立安全连接，请检查服务器证书和系统时间。".into(),
+        WsError::Url(_) => "服务器地址格式无效，请检查连接参数。".into(),
+        _ => "无法连接服务器，请检查网络和服务器地址。".into(),
     }
-    format!("连接信令服务失败：{err}")
 }
 
 #[tauri::command]
@@ -58,10 +61,10 @@ pub async fn signal_connect(
     let url = url.trim().to_string();
     let token = token.trim().to_string();
     if url.is_empty() {
-        return Err("信令地址不能为空".into());
+        return Err("请在连接参数中填写服务器地址。".into());
     }
     if token.is_empty() {
-        return Err("操作员 Token 不能为空".into());
+        return Err("请在连接参数中填写操作员令牌。".into());
     }
 
     // 先断开既有连接，避免并发会话残留在服务端。
@@ -70,15 +73,15 @@ pub async fn signal_connect(
     let mut req = url
         .as_str()
         .into_client_request()
-        .map_err(|e| format!("信令 URL 格式无效：{e}"))?;
+        .map_err(|_| "服务器地址格式无效，请检查连接参数。")?;
     let auth_header = format!("Bearer {token}")
         .parse()
-        .map_err(|e| format!("Token 格式无效：{e}"))?;
+        .map_err(|_| "操作员令牌格式无效，请检查连接参数。")?;
     req.headers_mut().insert("authorization", auth_header);
 
     let (mut ws, _) = tokio::time::timeout(Duration::from_secs(15), connect_async(req))
         .await
-        .map_err(|_| "连接信令服务超时（15 秒）".to_string())?
+        .map_err(|_| "连接服务器超时，请检查网络连接。".to_string())?
         .map_err(format_connect_error)?;
 
     let (tx, mut rx) = mpsc::channel::<String>(64);
@@ -120,8 +123,8 @@ pub async fn signal_connect(
                 }
                 outgoing = rx.recv() => {
                     let Some(text) = outgoing else { break };
-                    if let Err(e) = ws.send(Message::Text(text.into())).await {
-                        reason = format!("发送信令失败：{e}");
+                    if ws.send(Message::Text(text.into())).await.is_err() {
+                        reason = "无法向服务器发送消息，请重试。".into();
                         break;
                     }
                 }
@@ -132,7 +135,7 @@ pub async fn signal_connect(
                         }
                         Ok(Some(Ok(Message::Ping(_)))) => {
                             if ws.flush().await.is_err() {
-                                reason = "响应信令 Ping 失败".into();
+                                reason = "服务器连接中断".into();
                                 break;
                             }
                         }
@@ -144,8 +147,8 @@ pub async fn signal_connect(
                             break;
                         }
                         Ok(Some(Ok(_))) => {}
-                        Ok(Some(Err(e))) => {
-                            reason = format!("信令读取错误：{e}");
+                        Ok(Some(Err(_))) => {
+                            reason = "无法接收服务器消息，请检查网络连接。".into();
                             break;
                         }
                         Ok(None) => {

@@ -1,0 +1,12 @@
+[Unit]
+Description=双眼屏本机救援终端
+After=robot-panels.service systemd-logind.service
+Wants=robot-panels.service
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/lib/robot-console.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

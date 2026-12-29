@@ -53,7 +53,7 @@ class HostTests(unittest.TestCase):
         with Bridge('fake', transport=serial) as bridge:
             bridge.motor_position(gm=1.25, dm=-0.5)
             p = Packet.decode(serial.writes[-1][:-1])
-            self.assertEqual((p.type, p.channel, p.payload), (MOTOR_POSITION, 1, struct.pack('<Bff', 3, 1.25, -0.5)))
+            self.assertEqual((p.type, p.channel, p.payload), (MOTOR_POSITION, 2, struct.pack('<Bff', 3, 1.25, -0.5)))
             bridge.motor_position(dm=0)
             self.assertEqual(Packet.decode(serial.writes[-1][:-1]).payload, struct.pack('<Bff', 2, 0, 0))
             count = len(serial.writes)

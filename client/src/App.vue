@@ -7,14 +7,18 @@ import { useWanClient } from '@/lib/wan-client'
 import ConfigConsole from '@/views/ConfigConsole.vue'
 import TeleopDashboard from '@/views/TeleopDashboard.vue'
 
+import type { ConfigShortcut } from '@/lib/types'
+
+const config = ref<InstanceType<typeof ConfigConsole>>()
 const view = ref<'dashboard' | 'config'>('dashboard')
 const wan = useWanClient()
 const input = useInputController()
 
-async function switchView(next: 'dashboard' | 'config') {
+async function switchView(next: 'dashboard' | 'config', shortcut?: ConfigShortcut) {
   if (next === 'config') {
     // 切进后台前先停止本地按键/摇杆输出，避免切界面时还维持移动。
     input.stopAllInputs()
+    if (shortcut) config.value?.openSection(shortcut)
   }
   view.value = next
   await nextTick()
@@ -35,6 +39,6 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <TeleopDashboard v-show="view === 'dashboard'" @open-config="switchView('config')" />
-  <ConfigConsole v-show="view === 'config'" @back="switchView('dashboard')" />
+  <TeleopDashboard v-show="view === 'dashboard'" @open-config="switchView('config', $event)" />
+  <ConfigConsole ref="config" :key="String(wan.demo.value)" v-show="view === 'config'" @back="switchView('dashboard')" />
 </template>

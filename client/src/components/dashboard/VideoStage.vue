@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watchEffect } from 'vue'
 import { Maximize2, Minimize2, RefreshCw } from 'lucide-vue-next'
+import { talkLabel } from '@/lib/display'
 import { clientConfig } from '@/lib/settings'
 import { useWanClient } from '@/lib/wan-client'
 
@@ -10,10 +11,32 @@ const videoEl = ref<HTMLVideoElement | null>(null)
 const audioEl = ref<HTMLAudioElement | null>(null)
 const coverMode = ref(false)
 
-watchEffect(() => {
-  if (videoEl.value) {
-    videoEl.value.srcObject = wan.remoteVideoStream.value
+watchEffect(cleanup => {
+  const el = videoEl.value
+  if (!el) return
+  const stream = wan.remoteVideoStream.value
+  el.srcObject = stream
+  if (!stream || !el.requestVideoFrameCallback) return
+  // receiveTime 是最后一个分包的接收时刻，不能把这段耗时当作相机到屏幕的总延迟。
+  let sum = 0, count = 0, start = performance.now()
+  const measure: VideoFrameRequestCallback = (now, frame) => {
+    wan.noteVideoFrame(stream)
+    if (frame.receiveTime != null && frame.expectedDisplayTime >= frame.receiveTime) {
+      sum += frame.expectedDisplayTime - frame.receiveTime
+      count++
+    }
+    if (now - start >= 1000) {
+      wan.videoDisplayMs.value = count ? Math.round(sum / count) : null
+      sum = count = 0
+      start = now
+    }
+    handle = el.requestVideoFrameCallback(measure)
   }
+  let handle = el.requestVideoFrameCallback(measure)
+  cleanup(() => {
+    el.cancelVideoFrameCallback(handle)
+    wan.videoDisplayMs.value = null
+  })
 })
 
 watchEffect(() => {
@@ -27,11 +50,16 @@ watchEffect(() => {
 
 const hasVideo = computed(() => !!wan.remoteVideoStream.value)
 
-const videoDisabled = computed(() => {
-  if (!wan.online.value) return false
-  if (!wan.capabilities.value.video) return true
-  const phase = wan.snapshot.value?.video
-  return phase === 'inactive' || phase === 'offline'
+const videoWarning = computed(() => {
+  if (!wan.online.value) return ''
+  if (wan.snapshot.value?.video === 'offline') return '车端图传离线'
+  if (!wan.capabilities.value.video || wan.snapshot.value?.video === 'inactive') return '车端未启用图传'
+  return ''
+})
+
+const videoStatus = computed(() => {
+  if (wan.online.value) return videoWarning.value || '正在等待图传信号…'
+  return wan.busy.value || wan.reconnecting.value ? wan.statusMessage.value : '连接车辆后查看实时画面'
 })
 
 const resolutionText = computed(() => {
@@ -40,14 +68,7 @@ const resolutionText = computed(() => {
   return `${s.videoWidth}×${s.videoHeight}`
 })
 
-const talkText = computed(() => {
-  const t = wan.snapshot.value?.talk
-  if (!t || t.phase === 'idle') return '未喊话'
-  if (t.phase === 'accepted') return '喊话通道开启'
-  if (t.phase === 'completed') return '喊话结束'
-  if (t.phase === 'failed') return `喊话失败：${t.message || t.code}`
-  return `喊话：${t.phase}`
-})
+const talk = computed(() => wan.snapshot.value?.talk)
 </script>
 
 <template>
@@ -66,16 +87,18 @@ const talkText = computed(() => {
         <audio ref="audioEl" autoplay playsinline />
 
         <div v-if="!hasVideo" class="empty-stage">
-          <dv-loading>{{ videoDisabled ? '车端未启用图传' : '正在等待图传信号…' }}</dv-loading>
+          {{ videoStatus }}
         </div>
 
-        <!-- 左上角视频 HUD：平时仅展示分辨率+FPS，仅未启用图传时提示 VIDEO -->
-        <div class="hud-top-left mono">
-          <span v-if="videoDisabled" class="dv-pill warn">
-            VIDEO: 未启用
-          </span>
-          <span class="dv-pill">
+        <div v-if="hasVideo" class="hud-top-left mono">
+          <span v-if="videoWarning" class="dv-pill warn">{{ videoWarning }}</span>
+          <span v-else class="dv-pill">
             {{ resolutionText }} · {{ wan.rtcStats.value.videoFps ?? 0 }} FPS
+            <template v-if="wan.rtcStats.value.videoCodec"> · {{ wan.rtcStats.value.videoCodec }}</template>
+          </span>
+          <span v-if="!videoWarning && wan.videoDisplayMs.value != null && !wan.videoFrozen.value" class="dv-pill"
+            title="最近一秒，视频帧收齐到预计显示的平均耗时，不含采集与网络传输">
+            接收后显示耗时 {{ wan.videoDisplayMs.value }} ms
           </span>
         </div>
 
@@ -83,7 +106,8 @@ const talkText = computed(() => {
         <div class="hud-top-right">
           <button
             class="dv-btn dv-btn-sm"
-            :title="coverMode ? '切换为完整适应画面' : '切换为铺满裁剪'"
+            v-if="hasVideo"
+            :title="coverMode ? '显示完整画面' : '裁剪并铺满画面'"
             @click="coverMode = !coverMode"
           >
             <component :is="coverMode ? Minimize2 : Maximize2" :size="14" />
@@ -92,7 +116,7 @@ const talkText = computed(() => {
             v-if="wan.online.value"
             class="dv-btn dv-btn-sm"
             :disabled="wan.busy.value"
-            title="重新建链"
+            title="重新连接车辆"
             @click="wan.connect()"
           >
             <RefreshCw :size="14" />
@@ -101,13 +125,13 @@ const talkText = computed(() => {
 
         <!-- 画面冻结警告 -->
         <div v-if="wan.videoFrozen.value" class="freeze-banner">
-          图传画面已冻结（超过 2 秒未收到新帧）
+          图传已停顿，正在等待新帧或自动重连
         </div>
 
         <!-- 右下角喊话状态提示 -->
-        <div v-if="wan.online.value" class="hud-bottom-right mono">
-          <span class="dv-pill" :class="wan.talking.value ? 'ok' : ''">
-            {{ talkText }}
+        <div v-if="wan.online.value && talk && talk.phase !== 'idle'" class="hud-bottom-right">
+          <span class="dv-pill" :class="wan.talking.value ? 'ok' : talk.phase === 'failed' ? 'danger' : ''">
+            {{ talkLabel(talk) }}
           </span>
         </div>
       </div>
@@ -146,6 +170,7 @@ const talkText = computed(() => {
 }
 
 .empty-stage {
+  color: var(--text-dim);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -164,7 +189,12 @@ const talkText = computed(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  pointer-events: none;
+  right: 112px;
+}
+
+.hud-top-left .dv-pill,
+.hud-bottom-right .dv-pill {
+  background-color: rgba(3, 15, 32, 0.82);
 }
 
 .hud-top-right {

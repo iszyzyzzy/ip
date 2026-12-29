@@ -1,4 +1,5 @@
 pub mod control;
+pub mod navigation;
 pub mod gamepad;
 pub mod media;
 pub mod rpc;

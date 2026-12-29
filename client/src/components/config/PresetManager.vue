@@ -1,41 +1,65 @@
 <script setup lang="ts">
+import { errorText } from '@/lib/display'
 import { computed, onMounted, ref, watch } from 'vue'
 import { Camera, Play, Plus, RefreshCw, Trash2 } from 'lucide-vue-next'
 import type { ActionRecord } from '@/lib/types'
 import { useWanClient } from '@/lib/wan-client'
 
-import JoystickPad from '@/components/dashboard/sub/JoystickPad.vue'
+import WaistPose from './WaistPose.vue'
+import { usePoseFeedback } from '@/lib/pose'
+import HeadPose from './HeadPose.vue'
 import ServoDebugPanel from './ServoDebugPanel.vue'
-import { useInputController } from '@/lib/input-controller'
 
-const input = useInputController()
 const wan = useWanClient()
+const { pending } = usePoseFeedback()
 const busy = ref(false)
 const msg = ref('')
 const editing = ref<ActionRecord | null>(null)
 const name = ref('')
 const moveSeconds = ref(1.0)
 const expression = ref('')
-const include = ref({ left_arm: true, right_arm: true, neck: false })
+const waistDeg = ref(0)
+const include = ref({ left_arm: true, right_arm: true, neck: false, waist: false })
 
 const parts = [
   { id: 'head', label: '头部' },
+  { id: 'waist', label: '腰部' },
   { id: 'left_arm', label: '左臂' },
   { id: 'right_arm', label: '右臂' },
 ] as const
 const activePart = ref<typeof parts[number]['id']>('head')
-function degrees(radians: unknown) {
-  return typeof radians === 'number' && Number.isFinite(radians)
-    ? (radians * 180 / Math.PI).toFixed(1) + '°' : '—'
-}
-const headAngles = computed(() => {
-  const neck = wan.state.value?.devices?.neck
-  return [
-    { label: '偏航', target: input.neckPose.yaw, actual: neck?.gm6020?.joint_position_rad },
-    { label: '俯仰', target: input.neckPose.pitch, actual: neck?.dm4310?.joint_position_rad },
-  ]
-})
 const presets = computed(() => wan.actions.value.filter(r => !r.deleted && r.action.preset))
+const teaching = computed(() => wan.state.value?.teaching_mask ?? 0)
+const teachArms = [
+  { key: 'left_arm', bit: 1, label: '左臂' },
+  { key: 'right_arm', bit: 2, label: '右臂' },
+] as const
+
+function taughtParts(mask: number) {
+  return { left_arm: !!(mask & 1), right_arm: !!(mask & 2), neck: false, waist: false }
+}
+
+watch(teaching, (mask, previous) => {
+  if (mask) {
+    const changed = mask & ~(previous ?? 0)
+    activePart.value = (changed || mask) & 1 ? 'left_arm' : 'right_arm'
+    // 先调好头腰再摆手臂时，保留已勾选的头腰。
+    include.value = { ...taughtParts(mask), neck: include.value.neck, waist: include.value.waist }
+  }
+}, { immediate: true })
+
+async function teach(arm: typeof teachArms[number]) {
+  const free = !(teaching.value & arm.bit)
+  if (!wan.demo.value && !confirm(free ? '请先托住' + arm.label + '。卸力后手臂会下落，断开连接不会自动恢复。确认进入示教？'
+    : '请托住' + arm.label + '，确认在当前位置恢复保持？')) return
+  busy.value = true
+  try {
+    await wan.rpc('targets', { teaching: { right_arm: arm.bit === 2, free } })
+    msg.value = wan.demo.value ? (free ? '模拟卸力中，拖动模型摆好手臂后采集。' : '已恢复模拟保持。') : free ? '托住手臂摆好并停稳，待实测值更新后采集。' : '已发送保持指令，请确认托力后再松手。'
+  } catch (err) { msg.value = errorText(err) }
+  finally { busy.value = false }
+}
+
 const runningName = computed(() => wan.state.value?.action || '')
 
 onMounted(() => {
@@ -50,10 +74,11 @@ function resetNew() {
   name.value = ''
   moveSeconds.value = 1.0
   expression.value = ''
-  include.value = {
+  include.value = teaching.value ? taughtParts(teaching.value) : {
     left_arm: !!wan.config.value?.left_arm?.enabled,
     right_arm: !!wan.config.value?.right_arm?.enabled,
     neck: false,
+    waist: false,
   }
   msg.value = ''
 }
@@ -64,10 +89,12 @@ function selectPreset(record: ActionRecord) {
   const p = record.action.preset
   moveSeconds.value = (p?.move_ms ?? 1000) / 1000
   expression.value = p?.targets.eye_expression ?? ''
+  waistDeg.value = (p?.targets.waist?.yaw_rad ?? 0) * 180 / Math.PI
   include.value = {
     left_arm: !!p?.targets.left_arm,
     right_arm: !!p?.targets.right_arm,
     neck: !!p?.targets.neck,
+    waist: !!p?.targets.waist,
   }
   msg.value = ''
 }
@@ -77,6 +104,10 @@ async function save(capturePose: boolean) {
   const key = name.value.trim()
   if (!key) {
     msg.value = '请输入预设名称'
+    return
+  }
+  if (capturePose && include.value.waist && !wan.state.value?.devices?.waist?.online) {
+    msg.value = '车端未配置腰部，无法重新采集腰部位置'
     return
   }
   const existing = wan.actions.value.find(r => r.action.name === key)
@@ -101,8 +132,12 @@ async function save(capturePose: boolean) {
         left_arm: include.value.left_arm && !!wan.config.value?.left_arm?.enabled,
         right_arm: include.value.right_arm && !!wan.config.value?.right_arm?.enabled,
         neck: include.value.neck && !!wan.config.value?.neck?.enabled,
+        waist: include.value.waist,
       })
     } else {
+      if (include.value.waist && !(Math.abs(waistDeg.value) <= 90 && Number.isFinite(waistDeg.value))) {
+        throw new Error('腰部角度须在 −90° 到 90° 之间')
+      }
       saved = await wan.rpc('put_action', {
         expected_revision,
         action: {
@@ -111,6 +146,7 @@ async function save(capturePose: boolean) {
             move_ms,
             targets: {
               ...editing.value?.action.preset?.targets,
+              waist: include.value.waist ? { yaw_rad: waistDeg.value * Math.PI / 180, duration_ms: move_ms } : undefined,
               eye_expression,
             },
           },
@@ -121,7 +157,7 @@ async function save(capturePose: boolean) {
     selectPreset(saved)
     msg.value = `预设「${key}」已保存`
   } catch (err) {
-    msg.value = String((err as Error).message || err)
+    msg.value = errorText(err)
   } finally {
     busy.value = false
   }
@@ -140,7 +176,7 @@ async function remove() {
     resetNew()
     msg.value = '预设已删除'
   } catch (err) {
-    msg.value = String((err as Error).message || err)
+    msg.value = errorText(err)
   } finally {
     busy.value = false
   }
@@ -177,7 +213,7 @@ async function remove() {
           </div>
           <button
             class="dv-btn dv-btn-sm"
-            :disabled="!wan.controlling.value || !!runningName"
+            :disabled="!!pending || !wan.controlling.value || !!runningName || !!teaching || !!wan.snapshot.value?.nav?.active"
             @click.stop="wan.runAction(item.action.name)"
           >
             <Play :size="12" />
@@ -186,7 +222,7 @@ async function remove() {
       </div>
     </div>
 
-    <div class="preset-form dv-card dv-scroll">
+    <div class="preset-form dv-card dv-scroll" :class="{ teaching }">
       <div class="dv-section-title">
         <span>{{ editing ? `编辑预设：${editing.action.name}` : '采集或新建预设姿态' }}</span>
         <button
@@ -206,9 +242,12 @@ async function remove() {
         <input v-model="name" class="dv-input" maxlength="64" :readonly="!!editing" />
       </label>
 
-      <div class="field">
+      <div v-if="wan.config.value" class="field">
         <span>包含部位</span>
         <div class="checks">
+          <label v-if="wan.state.value?.devices?.waist?.online || include.waist">
+            <input v-model="include.waist" type="checkbox" /> 腰部
+          </label>
           <label v-if="wan.config.value?.left_arm?.enabled">
             <input v-model="include.left_arm" type="checkbox" /> 左臂
           </label>
@@ -220,6 +259,10 @@ async function remove() {
           </label>
         </div>
       </div>
+      <label v-if="editing && include.waist" class="field">
+        预设腰角 (°)，采集时以实测为准
+        <input v-model.number="waistDeg" type="number" min="-90" max="90" step="0.1" class="dv-input" />
+      </label>
 
       <div class="two-col">
         <label class="field">
@@ -238,7 +281,7 @@ async function remove() {
       </div>
 
       <div class="row-gap">
-        <button class="dv-btn dv-btn-ok" :disabled="!wan.online.value || busy || !name.trim()" @click="save(true)">
+        <button class="dv-btn dv-btn-ok" :disabled="!!pending || busy || !name.trim()" @click="save(true)">
           <Camera :size="14" /> 采集当前位置并保存
         </button>
         <button
@@ -247,29 +290,32 @@ async function remove() {
           :disabled="!wan.online.value || busy"
           @click="save(false)"
         >
-          仅保存时间与表情
+          保存时间、腰角与表情
         </button>
       </div>
       <section class="pose-controls dv-card">
-        <div class="row-gap" role="group" aria-label="调姿部位">
-          <button v-for="part in parts" :key="part.id" class="dv-btn"
-            :class="{ active: activePart === part.id }" :aria-pressed="activePart === part.id"
-            @click="activePart = part.id">{{ part.label }}</button>
-        </div>
-        <div v-if="activePart === 'head'" class="pose-head">
-          <JoystickPad :size="220" :spring="false" :disabled="input.headDisabled.value" :disabled-label="input.headStatus.value"
-            :model-x="input.neckStick.x" :model-y="input.neckStick.y"
-            top-label="抬头" @change="input.setNeckStick" />
-          <div class="head-readout">
-            <table aria-label="头部角度">
-              <thead><tr><td></td><th scope="col">目标</th><!-- <th scope="col">实测</th> --></tr></thead>
-              <tbody><tr v-for="axis in headAngles" :key="axis.label">
-                <th scope="row">{{ axis.label }}</th><td>{{ degrees(axis.target) }}</td><!-- <td>{{ degrees(axis.actual) }}</td> -->
-              </tr></tbody>
-            </table>
-            <button class="dv-btn dv-btn-sm" :disabled="!input.canCenterHead.value" @click="input.centerHead()">头部回中</button>
+        <div class="pose-toolbar">
+          <div class="row-gap manual" role="group" aria-label="手动调姿">
+            <strong>手动调姿</strong>
+            <button v-for="part in parts" :key="part.id" class="dv-btn" :disabled="!!pending || !!teaching"
+              :class="{ active: !pending && !teaching && activePart === part.id }" :aria-pressed="!teaching && activePart === part.id"
+              @click="activePart = part.id">{{ part.label }}</button>
+          </div>
+          <div class="row-gap" role="group" aria-label="卸力示教">
+            <button v-for="arm in teachArms" :key="arm.key" class="dv-btn"
+              :class="teaching & arm.bit ? 'dv-btn-ok' : 'dv-btn-warn'"
+              :disabled="!!pending || busy || !!runningName || !wan.controlling.value || !wan.config.value?.[arm.key]?.enabled || wan.snapshot.value?.nav?.active"
+              @click="teach(arm)">
+              {{ arm.label }}{{ teaching & arm.bit ? '恢复保持' : '卸力示教' }}
+            </button>
           </div>
         </div>
+        <div v-if="teaching === 3" class="row-gap">
+          <button v-for="arm in teachArms" :key="arm.key" class="dv-btn dv-btn-sm"
+            :class="{ active: activePart === arm.key }" @click="activePart = arm.key">{{ arm.label }}{{ wan.demo.value ? '模拟' : '实测' }}</button>
+        </div>
+        <HeadPose v-if="activePart === 'head'" />
+        <WaistPose v-else-if="activePart === 'waist'" :seconds="moveSeconds" @moved="include.waist = true" />
         <ServoDebugPanel v-else :arm="activePart" class="pose-arms" />
       </section>
     </div>
@@ -288,22 +334,16 @@ async function remove() {
 
 .pose-controls {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding: 12px;
 }
-.pose-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 24px;
-  padding: 12px;
-}
-.head-readout { display: grid; gap: 12px; }
-.head-readout table { border-spacing: 10px 5px; font-size: 13px; }
-.head-readout th { font-weight: normal; color: var(--text-dim); }
-.head-readout td { min-width: 5ch; text-align: right; font-variant-numeric: tabular-nums; }
 .pose-arms { height: auto; overflow: visible; }
+.pose-toolbar, .pose-toolbar .row-gap { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.pose-toolbar { justify-content: space-between; }
+.manual strong { font-size: 13px; color: var(--text-dim); margin-right: 2px; }
+.manual:has(button:disabled) { filter: grayscale(1); }
+.teaching .pose-controls { padding: 8px; gap: 8px; }
 
 
 .preset-list,
@@ -340,7 +380,7 @@ async function remove() {
 }
 
 .sub {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--text-dim);
 }
 

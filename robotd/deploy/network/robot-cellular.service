@@ -1,0 +1,8 @@
+[Unit]
+Description=检查并连接 EC200A USB 数据链路
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/robot-cellular.env
+ExecStart=/usr/local/sbin/robot-cellular
+TimeoutStartSec=40

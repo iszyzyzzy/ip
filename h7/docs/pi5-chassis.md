@@ -1,6 +1,6 @@
 # Pi 5 + CMSIS-DAP + CAN1 底盘准备
 
-接线：DM-MC02（STM32H723VGT6）USB CDC与CMSIS-DAP USB都接树莓派，调试器SWD接板卡；RANGER AIR接CAN1（PD0 RX / PD1 TX），500kbps经典CAN。CAN H/L与地按板卡接口连接，确认终端电阻。颈部电机当前禁用：底盘500kbps与颈部1Mbps不能共用CAN1。
+接线：DM-MC02（STM32H723VGT6）USB CDC与CMSIS-DAP USB都接树莓派，调试器SWD接板卡；RANGER AIR接CAN1（PD0 RX / PD1 TX），500kbps经典CAN。CAN H/L与地按板卡接口连接，确认终端电阻。颈部电机使用 CAN2，1 Mbps。
 
 ## 上线后识别与烧录
 

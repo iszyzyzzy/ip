@@ -146,7 +146,7 @@ function onPointerEnd() {
   top: 4px;
   left: 50%;
   transform: translateX(-50%);
-  font-size: 10px;
+  font-size: 12px;
   color: var(--text-dim);
   pointer-events: none;
 }
@@ -157,9 +157,9 @@ function onPointerEnd() {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
-  color: #8a99ad;
+  color: #cedbe9;
   pointer-events: none;
   z-index: 1;
 }

@@ -1,0 +1,10 @@
+[Unit]
+Description=开机并定期恢复 4G USB 拨号
+
+[Timer]
+OnBootSec=10s
+OnUnitInactiveSec=30s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

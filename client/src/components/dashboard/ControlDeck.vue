@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import VoiceDialog from "./VoiceDialog.vue"
+import WaistControl from "./WaistControl.vue"
 import SpeakerPanel from "./SpeakerPanel.vue"
 import { computed } from 'vue'
 import {
+  Camera, Eye, GitBranch, Navigation,
   Hand,
   Mic,
   MicOff,
@@ -16,11 +17,18 @@ import {
 import JoystickPad from '@/components/dashboard/sub/JoystickPad.vue'
 import { useInputController } from '@/lib/input-controller'
 import { clientConfig, saveClientConfig } from '@/lib/settings'
-import type { ChassisMode, SpeedGear } from '@/lib/types'
-import { useWanClient } from '@/lib/wan-client'
+import type { ChassisMode, ConfigShortcut, SpeedGear } from '@/lib/types'
+import { demoEnabled, useWanClient } from '@/lib/wan-client'
 
-const emit = defineEmits<{ openConfig: [] }>()
+const emit = defineEmits<{ openConfig: [shortcut?: ConfigShortcut] }>()
+const shortcuts = demoEnabled ? [
+  { id: 'presets', label: '调姿与示教', icon: Camera },
+  { id: 'sequences', label: '动作编排', icon: GitBranch },
+  { id: 'head', label: '头部与眼屏', icon: Eye },
+  { id: 'navigation', label: '建图与导航', icon: Navigation },
+] as const : []
 const wan = useWanClient()
+const hasDemo = !!demoEnabled
 const input = useInputController()
 const modes: { value: ChassisMode, label: string }[] = [
   { value: 'PARK', label: '驻车' },
@@ -43,7 +51,8 @@ const neckDeg = computed(() => ({
 }))
 
 function selectGear(gear: SpeedGear) {
-  saveClientConfig({ speed_gear: gear })
+  if (wan.demo.value) input.demoGear.value = gear
+  else saveClientConfig({ speed_gear: gear })
 }
 
 function toggleListen() {
@@ -79,12 +88,12 @@ function onStopClick() {
 
             <button
               class="dv-btn dv-btn-danger stop-btn"
-              :class="{ 'pulse-danger': wan.online.value }"
+              :class="{ 'pulse-danger': wan.online.value && !latched, 'stop-latched': latched }"
               :disabled="!wan.online.value"
               title="空格键也可触发急停"
               @click="onStopClick"
             >
-              <OctagonX :size="20" /> 急停
+              <OctagonX :size="20" /> {{ latched ? '已急停' : '急停' }}
             </button>
           </div>
         </div>
@@ -120,7 +129,7 @@ function onStopClick() {
                   v-for="g in gears"
                   :key="g.value"
                   class="dv-btn dv-btn-sm"
-                  :class="{ active: clientConfig.speed_gear === g.value }"
+                  :class="{ active: input.speedGear.value === g.value }"
                   @click="selectGear(g.value)"
                 >
                   {{ g.label }}
@@ -130,7 +139,7 @@ function onStopClick() {
                 <span>{{ input.chassisOutput.value.speed.toFixed(2) }} m/s</span>
                 <span>
                   {{ input.mode.value === 'SPIN'
-                    ? `${input.chassisOutput.value.yaw.toFixed(2)} r/s`
+                    ? `${input.chassisOutput.value.yaw.toFixed(2)} rad/s`
                     : `${((input.chassisOutput.value.steer * 180) / Math.PI).toFixed(0)}°` }}
                 </span>
               </div>
@@ -195,7 +204,11 @@ function onStopClick() {
         </div> -->
 
         <!-- 4. 语音对讲与监听 -->
-        <div class="deck-group voice-group">
+        <div class="deck-group waist-group">
+          <div class="group-header"><span class="group-title">腰部</span><span class="group-header-line" /></div>
+          <WaistControl />
+        </div>
+        <div v-if="!wan.demo.value" class="deck-group voice-group">
           <div class="group-header">
             <span class="group-title">语音</span>
             <span class="group-header-line" />
@@ -226,11 +239,22 @@ function onStopClick() {
           </div>
         </div>
 
-        <VoiceDialog />
         <SpeakerPanel class="deck-group sound-group" />
+        <div v-if="hasDemo && wan.demo.value" class="deck-group shortcuts">
+          <div class="group-header">
+            <span class="group-title">演示操作</span>
+            <span class="group-header-line" />
+          </div>
+          <div class="shortcut-grid">
+            <button v-for="item in shortcuts" :key="item.id" class="dv-btn dv-btn-sm"
+              @click="emit('openConfig', item.id)">
+              <component :is="item.icon" :size="15" /> {{ item.label }}
+            </button>
+          </div>
+        </div>
         <div class="corner-config">
-          <button class="dv-btn dv-btn-sm config-btn" title="打开配置后台" @click="emit('openConfig')">
-            <Settings :size="14" /> 配置
+          <button class="dv-btn dv-btn-sm config-btn" title="打开系统配置" @click="emit('openConfig', wan.mapping.value || wan.snapshot.value?.nav?.active ? 'navigation' : undefined)">
+            <Settings :size="14" /> {{ wan.state.value?.teaching_mask ? '示教中' : wan.mapping.value ? '建图中' : wan.snapshot.value?.nav?.active ? '导航中' : '配置' }}
           </button>
         </div>
       </div>
@@ -266,6 +290,10 @@ function onStopClick() {
   height: 100%;
 }
 
+.deck-inner .dv-btn {
+  white-space: nowrap;
+}
+
 .group-header {
   display: flex;
   align-items: center;
@@ -278,7 +306,7 @@ function onStopClick() {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.14em;
   color: var(--cyan-bright);
@@ -337,13 +365,18 @@ function onStopClick() {
   font-size: 16px;
   letter-spacing: 0.12em;
 }
+.stop-btn.stop-latched {
+  padding-inline: 4px;
+  letter-spacing: normal;
+  white-space: nowrap;
+}
 
 .sub-col {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 6px;
-  width: 168px;
+  gap: 4px;
+  width: 160px;
 }
 
 .mode-grid {
@@ -361,7 +394,7 @@ function onStopClick() {
 .readout-line {
   display: flex;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--cyan-bright);
   padding: 0 2px;
 }
@@ -379,7 +412,7 @@ function onStopClick() {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .head-readout div {
@@ -397,7 +430,7 @@ function onStopClick() {
 }
 
 .voice-group {
-  min-width: 116px;
+  min-width: 118px;
 }
 
 .voice-body .dv-btn {
@@ -444,7 +477,25 @@ function onStopClick() {
   flex-shrink: 0;
 }
 
+.waist-group { flex: 0 1 164px; min-width: 130px; }
 .sound-group { flex: 0 1 230px; min-width: 158px; }
+
+.shortcuts { flex: 1; }
+.shortcut-grid { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+@media (max-width: 1379px) {
+  .shortcut-grid .dv-btn { padding-inline: 5px; }
+  .shortcut-grid svg { display: none; }
+}
+@media (max-width: 1199px) {
+  .shortcuts { display: none; }
+}
+
+@media (max-width: 1279px) {
+  .deck-group { padding-inline: 6px; }
+  .group-body { gap: 6px; }
+  .deck-inner .dv-btn-sm { padding-inline: 5px; }
+  .voice-group { min-width: 106px; }
+}
 
 .corner-config {
   margin-left: auto;

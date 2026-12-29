@@ -1,4 +1,5 @@
 mod signal;
+mod rescue;
 
 use std::path::PathBuf;
 
@@ -48,7 +49,11 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(manager)
+        .manage(rescue::Bridge::default())
         .invoke_handler(tauri::generate_handler![
+            rescue::rescue_open,
+            rescue::rescue_write,
+            rescue::rescue_close,
             signal::signal_connect,
             signal::signal_send,
             signal::signal_disconnect,

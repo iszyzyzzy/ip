@@ -1,18 +1,23 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { PlugZap, Unplug } from 'lucide-vue-next'
+import { Box, PlugZap, Unplug } from 'lucide-vue-next'
+import ControlAlert from '@/components/ControlAlert.vue'
 import ActionButtonRail from '@/components/dashboard/ActionButtonRail.vue'
 import ControlDeck from '@/components/dashboard/ControlDeck.vue'
+import Telemetry from '@/components/dashboard/DemoTelemetry.vue'
 import RobotModel from '@/components/dashboard/RobotModel.vue'
 import SystemStatusCard from '@/components/dashboard/SystemStatusCard.vue'
 import VideoStage from '@/components/dashboard/VideoStage.vue'
-import { clientConfig } from '@/lib/settings'
-import { useWanClient } from '@/lib/wan-client'
+import { demoEnabled, useWanClient } from '@/lib/wan-client'
 
-const emit = defineEmits<{ openConfig: [] }>()
+import type { ConfigShortcut } from '@/lib/types'
+
+const emit = defineEmits<{ openConfig: [shortcut?: ConfigShortcut] }>()
 const wan = useWanClient()
+const hasDemo = !!demoEnabled
 
-const title = computed(() => `IP机器人远程操作客户端`)
+const DemoTelemetry = demoEnabled ? Telemetry : undefined
+const title = computed(() => demoEnabled && wan.demo.value ? 'IP机器人 · 离线演示' : 'IP机器人远程操作客户端')
 </script>
 
 <template>
@@ -20,15 +25,8 @@ const title = computed(() => `IP机器人远程操作客户端`)
     <!-- 传统大屏顶部标题装饰区 -->
     <header class="top-bar">
       <div class="top-left">
-        <dv-decoration-8 class="deco-wing" :color="['#00d8ff', '#1d6fff']" />
-        <!-- <div class="top-badges mono">
-          <span class="dv-pill" :class="wan.signalOnline.value ? 'ok' : 'warn'">
-            信令: {{ wan.signalOnline.value ? '在线' : '离线' }}
-          </span>
-          <span class="dv-pill" :class="wan.online.value ? 'ok' : 'warn'">
-            RTC: {{ wan.online.value ? '已连接' : wan.phase.value }}
-          </span>
-        </div> -->
+        <ControlAlert v-if="wan.errorMessage.value" />
+        <dv-decoration-8 v-else class="deco-wing" :color="['#00d8ff', '#1d6fff']" />
       </div>
 
       <div class="top-center">
@@ -38,11 +36,12 @@ const title = computed(() => `IP机器人远程操作客户端`)
 
       <div class="top-right">
         <div class="top-actions">
-          <span v-if="wan.errorMessage.value" class="err-chip" @click="wan.errorMessage.value = ''">
-            {{ wan.errorMessage.value }}
-          </span>
+          <button v-if="hasDemo && wan.startDemo && !wan.online.value && !wan.reconnecting.value"
+            class="dv-btn dv-btn-sm" :disabled="wan.busy.value" @click="wan.startDemo()">
+            <Box :size="13" /> 离线演示
+          </button>
           <button
-            v-if="!wan.online.value"
+            v-if="!wan.online.value && !wan.reconnecting.value"
             class="dv-btn dv-btn-sm dv-btn-ok"
             :disabled="wan.busy.value"
             @click="wan.connect()"
@@ -54,26 +53,32 @@ const title = computed(() => `IP机器人远程操作客户端`)
             class="dv-btn dv-btn-sm dv-btn-warn"
             @click="wan.disconnect()"
           >
-            <Unplug :size="13" /> 断开
+            <Unplug :size="13" /> {{ hasDemo && wan.demo.value ? '退出演示' : wan.reconnecting.value ? '取消重连' : '断开' }}
           </button>
         </div>
         <dv-decoration-8 :reverse="true" class="deco-wing" :color="['#00d8ff', '#1d6fff']" />
       </div>
     </header>
 
-    <!-- 对照草图 1：左通栏(状态+模型占位)、中上(图传)、右上(动作按钮)、下横栏(操控+角落配置按钮) -->
     <main class="grid-body">
       <aside class="area-left">
         <dv-border-box-12 :color="['#00d8ff', '#1d6fff']">
           <div class="left-inner">
-            <RobotModel style="height: 50%;"/>
-            <SystemStatusCard />
+            <DemoTelemetry v-if="hasDemo && wan.demo.value" />
+            <template v-else>
+              <RobotModel class="pose" />
+              <SystemStatusCard />
+            </template>
           </div>
         </dv-border-box-12>
       </aside>
 
       <section class="area-video">
-        <VideoStage />
+        <div v-if="hasDemo && wan.demo.value" class="stage dv-card">
+          <RobotModel style="height: 100%" />
+          <span v-if="wan.state.value?.latched" class="stopped">演示已急停 · 点击解锁控制继续</span>
+        </div>
+        <VideoStage v-else />
       </section>
 
       <aside class="area-actions">
@@ -81,7 +86,7 @@ const title = computed(() => `IP机器人远程操作客户端`)
       </aside>
 
       <section class="area-control">
-        <ControlDeck @open-config="emit('openConfig')" />
+        <ControlDeck @open-config="emit('openConfig', $event)" />
       </section>
     </main>
   </div>
@@ -118,15 +123,9 @@ const title = computed(() => `IP机器人远程操作客户端`)
 }
 
 .deco-wing {
-  width: 220px;
+  width: min(15vw, 220px);
   height: 40px;
   opacity: 0.85;
-}
-
-.top-badges {
-  display: flex;
-  gap: 6px;
-  margin-left: 8px;
 }
 
 .top-actions {
@@ -134,20 +133,6 @@ const title = computed(() => `IP机器人远程操作客户端`)
   align-items: center;
   gap: 8px;
   margin-right: 8px;
-}
-
-.err-chip {
-  max-width: 260px;
-  padding: 3px 8px;
-  border: 1px solid rgba(255, 59, 83, 0.7);
-  background: rgba(140, 12, 30, 0.65);
-  color: #ffb8c0;
-  font-size: 11px;
-  border-radius: 3px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
 }
 
 .top-center {
@@ -195,6 +180,17 @@ const title = computed(() => `IP机器人远程操作客户端`)
   padding: 14px 12px;
 }
 
+.pose {
+  flex: 1;
+}
+
+.stage {
+  position: relative;
+  height: 100%;
+  padding: 14px 18px;
+  background: radial-gradient(ellipse at 50% 50%, #143968, #071930 78%);
+}
+.stopped { position: absolute; bottom: 18px; left: 18px; color: var(--warn); }
 .area-video {
   grid-column: 2;
   grid-row: 1;

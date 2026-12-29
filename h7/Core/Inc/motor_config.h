@@ -1,15 +1,17 @@
 #ifndef MOTOR_CONFIG_H
 #define MOTOR_CONFIG_H
-/* 两台电机共用这一路 CAN，GM6020 要求仲裁速率为 1 Mbps。 */
-#define MOTOR_CAN_CHANNEL 1U
-#define MOTOR_GM_ID 1U
-#define MOTOR_DM_ID 0x01U
-#define MOTOR_DM_FEEDBACK_ID 0x11U
+/* 头部与腰部共用 CAN2，GM6020 拨码为 4。仲裁速率为 1 Mbps。 */
+#define MOTOR_CAN_CHANNEL 2U
+#define MOTOR_GM_ID 4U
+#define MOTOR_DM_ID 0x02U
+#define MOTOR_DM_FEEDBACK_ID 0x12U
+#define WAIST_DM_ID 0x01U
+#define WAIST_DM_FEEDBACK_ID 0x11U
 #define MOTOR_FEEDBACK_TIMEOUT_MS 100U
 #define MOTOR_ARM_TIMEOUT_MS 300U
 #define MOTOR_CONTROL_PERIOD_MS 1U
 #define MOTOR_TEMPERATURE_LIMIT 80U
 #define MOTOR_DM_P_MAX 12.5f
-#define MOTOR_DM_V_MAX 30.0f
-#define MOTOR_DM_T_MAX 10.0f
+#define MOTOR_DM_V_MAX 10.0f
+#define MOTOR_DM_T_MAX 28.0f
 #endif

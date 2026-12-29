@@ -16,9 +16,9 @@ def required(name):
     return value
 
 
-async def deepseek(client, text):
+async def deepseek(client, text, voice):
     headers = {"Authorization": "Bearer " + required("DEEPSEEK_API_KEY")}
-    body = {"text": text, "format": "pcm", "voice_id": os.getenv("DEEPSEEK_TTS_VOICE", "stella")}
+    body = {"text": text, "format": "pcm", "voice_id": voice}
     async with client.post("https://api.deepseek.com/v1/tools/tts", json=body, headers=headers) as response:
         response.raise_for_status()
         tail = b""
@@ -32,7 +32,7 @@ async def deepseek(client, text):
             raise ValueError("DeepSeek 返回了不完整的 PCM 采样")
 
 
-async def xfyun(client, text):
+async def xfyun(client, text, voice):
     host = "tts-api.xfyun.cn"
     date = formatdate(usegmt=True)
     signed = f"host: {host}\ndate: {date}\nGET /v2/tts HTTP/1.1"
@@ -42,7 +42,7 @@ async def xfyun(client, text):
     params = urlencode({"authorization": base64.b64encode(auth.encode()).decode(), "date": date, "host": host})
     body = {"common": {"app_id": required("XFYUN_APP_ID")},
             "business": {"aue": "raw", "auf": "audio/L16;rate=16000", "tte": "UTF8",
-                         "vcn": os.getenv("XFYUN_VOICE", "xiaoyan")},
+                         "vcn": voice},
             "data": {"status": 2, "text": base64.b64encode(text.encode()).decode()}}
     # 握手异常可能带签名 URL，避免写入客户端提示和日志。
     try:
@@ -62,8 +62,7 @@ async def xfyun(client, text):
                 return
 
 
-async def doubao(client, text):
-    voice = os.getenv("DOUBAO_VOICE") or "multi_female_tuanzi_v3_uranus_bigtts"
+async def doubao(client, text, voice):
     url = f"https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{quote(voice, safe='')}/streaming"
     body = {"text": text, "model_id": "doubao-seed-tts-3.0",
             "output_format": {"format": "pcm", "sample_rate": 24000}}

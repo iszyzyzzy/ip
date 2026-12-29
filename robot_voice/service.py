@@ -4,7 +4,7 @@ import asyncio
 import itertools
 import logging
 import os
-import re
+import dialogue
 import time
 from pathlib import Path
 
@@ -13,6 +13,7 @@ import numpy as np
 import sherpa_onnx as sherpa
 from paddle_voice import PaddleVoice
 import remote_tts
+import wake
 
 log = logging.getLogger("robot-voice")
 
@@ -44,9 +45,26 @@ def recognize(model, stream, samples, final=False):
 
 @asynccontextmanager
 async def playback(client, ws, hello, rate):
+    if ws is None:
+        proc = await asyncio.create_subprocess_exec(
+            str(Path(__file__).resolve().with_name("robot-voice-play")), str(rate),
+            stdin=asyncio.subprocess.PIPE)
+        async def write_pcm(data):
+            proc.stdin.write(data)
+            await proc.stdin.drain()
+        try:
+            yield write_pcm
+            proc.stdin.close()
+            if await asyncio.wait_for(proc.wait(), 90):
+                raise RuntimeError("robotd 音频播放失败")
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+        return
     if hello.get("playback") == "stream":
         await ws.send_json({"rate": rate})
-        yield ws
+        yield ws.send_bytes
         await ws.send_json({"audio_end": True})
         result = await ws.receive_str(timeout=90)
     else:
@@ -54,7 +72,7 @@ async def playback(client, ws, hello, rate):
             await speaker.send_json({"token": hello["token"], "rate": rate})
             if await speaker.receive_str(timeout=10) != "ready":
                 raise RuntimeError("音响未就绪")
-            yield speaker
+            yield speaker.send_bytes
             await speaker.send_str("end")
             result = await speaker.receive_str(timeout=90)
     if result != "completed":
@@ -66,8 +84,89 @@ def create_app(models):
     mandarin = PaddleVoice(models)
     remote = {"deepseek": (remote_tts.deepseek, 24000), "xfyun": (remote_tts.xfyun, 16000),
               "doubao": (remote_tts.doubao, 24000)}
+    settings = dialogue.Settings(Path(__file__).with_name("dialogue.json"))
     turns = itertools.count(1)
     lock = asyncio.Lock()
+
+    decode_lock = asyncio.Lock()
+
+    async def decode(stream, samples, final=False):
+        async with decode_lock:
+            return await asyncio.to_thread(recognize, model, stream, samples, final)
+
+    async def answer_turn(text, backend, hello, ws, turn):
+        config = settings.data
+        start = time.monotonic()
+        async with ClientSession(timeout=ClientTimeout(total=75)) as client:
+            rate = voice.sample_rate if backend == "local" else remote[backend][1]
+            queue = asyncio.Queue(maxsize=8)
+
+            async def generate():
+                try:
+                    return await dialogue.sentences(dialogue.deltas(client, config, text), ws, queue)
+                except Exception as err:
+                    await queue.put(err)
+
+            async def next_sentence():
+                item = await queue.get()
+                if isinstance(item, Exception):
+                    raise item
+                return item
+
+            reader = asyncio.create_task(generate())
+            try:
+                sentence = await next_sentence()
+                async with playback(client, ws, hello, rate) as write:
+                    first = True
+
+                    async def send_pcm(pcm):
+                        nonlocal first
+                        if first:
+                            log.info("轮次=%s 提问定稿至首包音频=%.3fs", turn, time.monotonic() - start)
+                            first = False
+                        await write(pcm)
+
+                    while sentence is not None:
+                        await speak(client, backend, config["voices"][backend], sentence, send_pcm)
+                        sentence = await next_sentence()
+                log.info("轮次=%s 回答=%s", turn, await reader)
+            finally:
+                reader.cancel()
+                await asyncio.gather(reader, return_exceptions=True)
+
+    def local_samples(sentence, speaker=""):
+        samples = None if speaker else mandarin.generate(sentence)
+        if samples is None:
+            samples = voice.generate(sentence, sid=int(speaker or 3)).samples
+        return (np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes()
+
+    async def speak(client, backend, speaker, sentence, send_pcm):
+        if backend != "local":
+            received = False
+            async for pcm in remote[backend][0](client, sentence, speaker):
+                await send_pcm(pcm)
+                received = True
+            if not received:
+                raise RuntimeError(f"{backend} 未返回音频")
+            return
+        pcm = await asyncio.to_thread(local_samples, sentence, speaker)
+        for offset in range(0, len(pcm), 4096):
+            await send_pcm(pcm[offset:offset + 4096])
+
+    async def configure(request):
+        if "Origin" in request.headers:
+            raise web.HTTPForbidden()
+        ws = web.WebSocketResponse(max_msg_size=16384)
+        await ws.prepare(request)
+        try:
+            msg = await ws.receive_json(timeout=5)
+            if "settings" in msg:
+                settings.save(msg["settings"], voice.num_speakers)
+            await ws.send_json(dict(settings.public(), speakers=voice.num_speakers))
+        except (KeyError, TypeError, ValueError, OSError) as err:
+            await ws.send_json({"error": str(err)})
+        await ws.close()
+        return ws
 
     async def converse(request):
         ws = web.WebSocketResponse(max_msg_size=65536, heartbeat=15)
@@ -104,58 +203,18 @@ def create_app(models):
                     if count > 16000 * 2 * 60 or len(msg.data) % 2:
                         raise ValueError("每次最多说 60 秒，输入需为 PCM16")
                     samples = np.frombuffer(msg.data, dtype="<i2").astype(np.float32) / 32768
-                    current = await asyncio.to_thread(recognize, model, stream, samples)
+                    current = await decode(stream, samples)
                     if current and current != partial:
                         partial = current
                         await ws.send_json({"partial": current})
                 # 补齐流式编码器的右侧上下文，保留最后一个音节。
-                text = await asyncio.to_thread(recognize, model, stream, np.zeros(12800, np.float32), True)
+                text = await decode(stream, np.zeros(12800, np.float32), True)
                 log.info("轮次=%s 识别=%s 录音=%.2fs", turn, text, count / 32000)
                 if not text:
                     raise ValueError("没有识别到语音")
                 await ws.send_json({"transcript": text})
-                stage = "DeepSeek"
-                key = os.getenv("DEEPSEEK_API_KEY")
-                if not key:
-                    raise ValueError("尚未配置 DeepSeek 密钥")
-                async with ClientSession(timeout=ClientTimeout(total=75)) as client:
-                    payload = {"model": os.getenv("DEEPSEEK_MODEL", "deepseek-flash"),
-                               "messages": [{"role": "system", "content": "用简短自然的中文口语回答，不使用 Markdown。"},
-                                            {"role": "user", "content": text}],
-                               "thinking": {"type": "disabled"}, "max_tokens": 256}
-                    async with client.post("https://api.deepseek.com/chat/completions", json=payload,
-                                           headers={"Authorization": "Bearer " + key}) as response:
-                        response.raise_for_status()
-                        answer = (await response.json())["choices"][0]["message"]["content"].strip()
-                    if not answer:
-                        raise ValueError("模型返回了空回答")
-                    log.info("轮次=%s 回答=%s", turn, answer)
-                    await ws.send_json({"answer": answer})
-                    stage = "合成播放"
-                    rate = voice.sample_rate if backend == "local" else remote[backend][1]
-                    async with playback(client, ws, hello, rate) as speaker:
-                        for sentence in re.split(r"(?<=[。！？!?])", answer):
-                            if not sentence.strip():
-                                continue
-                            if backend != "local":
-                                synthesize = remote[backend][0]
-                                received = False
-                                async for pcm in synthesize(client, sentence):
-                                    await speaker.send_bytes(pcm)
-                                    received = True
-                                if not received:
-                                    raise RuntimeError(f"{backend} 未返回音频")
-                                continue
-                            samples = await asyncio.to_thread(mandarin.generate, sentence)
-                            engine = "PaddleSpeech"
-                            if samples is None:
-                                audio = await asyncio.to_thread(voice.generate, sentence, sid=3)
-                                samples = audio.samples
-                                engine = "Kokoro"
-                            log.info("轮次=%s 合成=%s 音频=%.2fs", turn, engine, len(samples) / voice.sample_rate)
-                            pcm = (np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes()
-                            for offset in range(0, len(pcm), 4096):
-                                await speaker.send_bytes(pcm[offset:offset + 4096])
+                stage = "回答及播报"
+                await answer_turn(text, backend, hello, ws, turn)
                 log.info("轮次=%s 播放完成 总耗时=%.2fs", turn, time.monotonic() - started)
                 await ws.send_json({"done": True})
             except Exception as error:
@@ -166,8 +225,32 @@ def create_app(models):
                 await ws.close()
         return ws
 
+    async def listener(app):
+        async def respond(text):
+            if not lock.locked():
+                async with lock:
+                    await answer_turn(text, settings.data["tts"], {}, None, next(turns))
+
+        # 本地预合成，不让唤醒回应等待云端往返。
+        greeting = await asyncio.to_thread(local_samples, "嗨！")
+
+        async def acknowledge():
+            async with lock:
+                async with playback(None, None, {}, voice.sample_rate) as send_pcm:
+                    await send_pcm(greeting)
+
+        task = asyncio.create_task(wake.listen(lambda: settings.data["wake_word"], lock.locked,
+                                               model.create_stream, decode, respond, acknowledge))
+        try:
+            yield
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
     app = web.Application()
+    app.cleanup_ctx.append(listener)
     app.router.add_get("/voice", converse)
+    app.router.add_get("/settings", configure)
     return app
 
 

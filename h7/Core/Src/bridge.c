@@ -119,6 +119,15 @@ static uint8_t send_can(const proto_packet_t *p,unsigned ch)
         id>((p->flags&FLAG_EXT) ? 0x1fffffffU : 0x7ffU) ||
         p->length!=5U+((p->flags&FLAG_RTR) ? 0U : length) ||
         ((p->flags&FLAG_FD) && !(c->mode&1U))) return STATUS_INVALID;
+    if (ch+1U==MOTOR_CAN_CHANNEL && !(p->flags&FLAG_EXT)) {
+        /* 标定工具只允许在未运行时用失能帧读取位置。 */
+        if (id==WAIST_DM_ID && (p->flags || length!=8 ||
+            memcmp(p->payload+5,"\xff\xff\xff\xff\xff\xff\xff\xfd",8) ||
+            motor_get(MOTOR_WAIST)->state==MOTOR_RUNNING || motor_get(MOTOR_WAIST)->state==MOTOR_STARTING))
+            return STATUS_MOTOR_FAULT;
+        if (id==WAIST_DM_ID+0x100U || id==WAIST_DM_ID+0x200U || id==WAIST_DM_ID+0x300U)
+            return STATUS_BUSY;
+    }
     if (!c->enabled || c->mode==2 || c->mode==3) return STATUS_CLOSED;
     if (c->bus_off || (h->Instance->PSR & FDCAN_PSR_BO)) return STATUS_BUS_OFF;
     unsigned marker;
@@ -152,7 +161,7 @@ static void dispatch(const proto_packet_t *p)
     out.payload[0]=p->type;
     uint8_t status=STATUS_INVALID;
     if (p->type==CMD_INFO && p->channel==0 && !p->flags && !p->length) {
-        static const uint8_t info[]={1,1,0,3,64,16,0x1f,0,'D','M','-','H','7','2','3'};
+        static const uint8_t info[]={1,3,10,3,64,16,0x7f,0,'D','M','-','H','7','2','3'};
         memcpy(out.payload+2,info,sizeof(info));
         out.length+=sizeof(info);
         status=STATUS_OK;
@@ -160,7 +169,16 @@ static void dispatch(const proto_packet_t *p)
         memcpy(out.payload+2,p->payload,p->length);
         out.length+=p->length;
         status=STATUS_OK;
-    } else if (p->type>=CMD_MOTOR_POSITION && p->type<=CMD_MOTOR_ZERO) {
+    } else if (p->type==CMD_BEEP && !p->channel && !p->flags && p->length==1 &&
+               p->payload[0]>=1 && p->payload[0]<=3) {
+        board_beep(p->payload[0]);
+        status=STATUS_OK;
+    } else if (p->type==CMD_WAIST_REFERENCE && p->channel==MOTOR_CAN_CHANNEL &&
+               !p->flags && p->length==6) {
+        float pmax;
+        memcpy(&pmax,p->payload+2,sizeof(pmax));
+        status=waist_reference(proto_get_u16(p->payload),pmax,HAL_GetTick());
+    } else if ((p->type>=CMD_MOTOR_POSITION && p->type<=CMD_MOTOR_HOME) || p->type==CMD_WAIST) {
         status=motor_command(p,&out,HAL_GetTick());
     } else if (p->channel>=1 && p->channel<=CAN_CHANNELS) {
         unsigned ch=p->channel-1U;
@@ -293,7 +311,7 @@ static void poll_usb_tx(void)
 void bridge_poll(void)
 {
     if (seen_epoch!=session_epoch) {
-        motor_stop(3,MOTOR_FAULT_HOST);
+        motor_stop(7,MOTOR_FAULT_HOST);
         seen_epoch=session_epoch;
         parser.used=0;
         parser.discarding=false;
@@ -313,6 +331,7 @@ void bridge_poll(void)
         if (proto_feed(&parser,byte,&p)) dispatch(&p);
     }
     motor_poll(HAL_GetTick(),usb_active && seen_epoch==session_epoch);
+    board_beep_poll();
     cdc_poll();
     poll_usb_tx();
 }

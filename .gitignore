@@ -22,6 +22,9 @@ robot_wan/target/
 /screen/公司名片业务商务对接.jpg
 client/node_modules/
 client/dist/
+client/dist-demo/
 client/src-tauri/target/
 
 .history/
+/robot_voice/dialogue.json
+/robot_voice/dialogue.tmp

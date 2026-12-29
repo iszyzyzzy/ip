@@ -9,8 +9,8 @@ robotd 是上层动作程序、调试工具和遥控程序访问底层设备的�
            │ robot.v1.RobotControl (gRPC)
            ▼
      robotd ── SQLite：配置、校准参数、动作定义
-       ├── USB CDC → H7 → CAN1：GM6020 yaw、DM4310 pitch
-       │                 CAN2/CAN3：RANGER AIR
+       ├── USB CDC → H7 → CAN2：GM6020 yaw、DM4340P pitch、DM4340 waist
+       │                 CAN1：RANGER AIR
        ├── UART2 + RTS → 左臂 4 个总线舵机
        ├── UART3 + RTS → 右臂 4 个总线舵机
        ├── 本地 AF_UNIX gRPC → eyes 渲染进程
@@ -19,7 +19,7 @@ robotd 是上层动作程序、调试工具和遥控程序访问底层设备的�
 
 ## 安装与运行
 
-Pi上的CMSIS-DAP烧录和底盘CAN1反馈采集见[底盘准备](../h7/docs/pi5-chassis.md)。底盘可用CAN1/2/3、500kbps；若选择CAN1，颈部必须禁用，避免与颈部1Mbps冲突。
+Pi 上的 CMSIS-DAP 烧录和底盘 CAN1 反馈采集见[底盘准备](../h7/docs/pi5-chassis.md)。底盘使用 500 kbps，颈部使用 1 Mbps，两者应设为不同的 CAN 通道。
 
 在仓库根目录：
 
@@ -57,7 +57,7 @@ robotctl default-config robotd/generated-config.json
 robotd --db robotd.sqlite --init robotd/generated-config.json
 ```
 
-`--init` 只接受新数据库；已有数据库拒绝再次导入，防止启动脚本覆盖权威配置。默认设备启用，示例 H7 路径需替换。任一设备连接失败仍提供配置/状态 RPC，`fault` 给出原因。修改配置或将当前配置重新提交后会再次连接；成功后使用 `clear_latch=true` 取得新控制权。
+`--init` 只接受新数据库；已有数据库拒绝再次导入，防止启动脚本覆盖权威配置。默认设备启用，示例 H7 路径需替换。已启用的 H7、左右臂串口和眼屏各自连接，失败约一秒后重试。`GetState.devices` 中对应组件的 `error` 给出原因；其他在线设备可继续接管和控制。底盘与颈部共享 H7 的 USB 连接，两路 CAN 分别初始化。语音在播放时打开声卡。组件上线后接受新目标，显式急停仍需 `clear_latch=true` 解锁。
 
 默认监听 `127.0.0.1:50051`；网络调试可指定 `--listen 0.0.0.0:50051`。服务端和客户端通过环境变量 `ROBOTD_API_TOKEN` 设置同一访问凭据；外部客户端在 metadata 中提供 `authorization: Bearer <token>`。当前传输为明文 gRPC，可在可信内网或 SSH 隧道使用。
 
@@ -81,11 +81,11 @@ H7 每次连接按数据库参数设置两套位置环；眼屏每次连接应�
 
 ## 设备配置
 
-### H7 与颈部
+### H7 与头腰联动
 
-Rust 实现直接使用现有 [CDC 协议](../h7/docs/protocol.md) 与 [电机接口](../h7/docs/motors.md)，固件要求 v1.1.0+；实现位于 [h7.rs](../robotd-rs/src/h7.rs)。当前固件绑定 CAN1/1 Mbps：GM6020 ID1，DM4310 ID0x01/master0x11。H7 保持 1 ms 实时位置闭环，robotd 发位置目标、停止、调参和读状态。
+Rust 实现直接使用 H7 的 [CDC 协议](../h7/docs/protocol.md) 与 [电机接口](../h7/docs/motors.md)。CAN2 使用 1 Mbps，GM6020 ID 4，DM4340P ID 0x02、反馈 ID 0x12。腰部 DM4340 使用 MIT 模式，ID 0x01、反馈 ID 0x11。数据库中的 `neck.channel` 要与 H7 固件设置一致。H7 保持 1 ms 实时闭环；腰部从独立标定文件恢复中心，robotd 通过 0x18 发送目标、读取状态并续期。
 
-数据库 `neck.yaw/pitch` 包含 `min_rad`、`max_rad`、`direction`、`offset_rad` 及完整 `tuning`。换算为 `H7目标 = direction × 关节角 + offset_rad`；状态额外返回 `joint_position_rad`。默认结构限位 ±0.5 rad，仅作为初始调试配置，需按实际机构修改。
+数据库 `neck.yaw/pitch` 包含 `min_rad`、`max_rad`、`direction`、`offset_rad` 及完整 `tuning`。换算为 `H7目标 = direction × 关节角 + offset_rad`。状态额外返回 `joint_position_rad`。实车日常目标范围为偏航 ±80°、俯仰 ±20°，以机械中点为零。启动时允许当前姿态超出日常目标范围。
 
 ```sh
 robotctl zero-neck --mask 3
@@ -95,20 +95,24 @@ robotctl zero-neck --mask 3
 
 ### RANGER AIR
 
-协议以用户提供的 [agv.md](../agv.md) 为准，[官方文档](https://agilexsupport.yuque.com/staff-hso6mo/rg519a/wcm8ggdfnogqogko?singleDoc=)。默认 CAN2/500 kbps，也可改为 CAN3；使用标准经典 CAN 帧，大端字节序。
+协议以用户提供的 [agv.md](../agv.md) 为准，[官方文档](https://agilexsupport.yuque.com/staff-hso6mo/rg519a/wcm8ggdfnogqogko?singleDoc=)。本项目默认 CAN1/500 kbps，也可改为 CAN3；使用标准经典 CAN 帧，大端字节序。
 
 | 帧 | robotd 行为 |
 | --- | --- |
 | 0x421 | 连接/取得控制权时请求 CAN 控制模式 |
 | 0x141 / 0x291 | 切换运动模式并等待新反馈确认完成 |
-| 0x111 | 以目标 20 ms 周期发送速度/转角，保留字节置零 |
+| 0x121 | 以目标 20 ms 周期发送速度/转角，保留字节置零 |
 | 0x211 / 0x221 | 系统状态、故障、电压和运动反馈 |
 | 0x271 / 0x281 | 四轮转角/轮速 |
 | 0x251..258 / 0x261..268 | 电机高速/低速反馈 |
 | 0x311 / 0x312 | 前后轮里程 |
 | 0x241 / 0x361 / 0x362 | 原厂遥控器、BMS、电池报警 |
 
-`ChassisTarget` 明确区分 `ACKERMANN`、`CRAB`、`SPIN`、`PARK`，不把阿克曼转角当作 Twist 角速度。模式切换中、系统故障、反馈过期或原厂遥控器接管时只发送零速度，状态 `devices.chassis.ready=false`。原厂遥控器仍具有最高优先级。
+`ChassisTarget` 明确区分 `ACKERMANN`、`CRAB`、`SPIN`、`PARK`，不把阿克曼转角当作 Twist 角速度。模式切换中、系统故障或反馈过期时只发送零速度。
+
+**原厂遥控接管**：先让底盘停稳、摇杆回中。SWB 拨至中或下档，底盘自行切入遥控。robotd 收到 `0x241` 的 SWB 中/下档或 `0x211` 的遥控模式后，`devices.chassis.owner` 变为 `remote`，停止发送底盘速度、驻车和控制权请求。确认 `system.control_mode=3` 后由原遥控器操作；SWC 下档仍为 X 驻车，需用遥控器自行解除。主机不强制切换行驶模式，遥控期间用实体急停。
+
+**交回主机**：停车后 SWB 拨回上档，等待新鲜的上档反馈和无故障 CAN 模式（`control_mode=1`）。主机请求驻车，进入 `await_acquire`；释放并重新申请客户端控制权后才恢复 `host`。遥控失联不自动恢复旧运动目标。
 
 官方速度限值 ±1.5 m/s，转角超过 20° 时 ±0.525 m/s；自旋 ±3.259 rad/s，阿克曼转角 ±0.698 rad，斜移 ±1.571 rad。软件同时执行数据库设置的更小限值，默认速度 0.3 m/s、自旋 0.5 rad/s。原文阿克曼反馈转角的正负说明与指令说明不同，因此返回 `steering_raw_rad`，保留原始反馈符号。
 
@@ -137,7 +141,7 @@ robotctl zero-neck --mask 3
 | 方法 | 用途 |
 | --- | --- |
 | GetConfig / UpdateConfig | 权威配置查询与整体替换 |
-| GetState / WatchState | 当前运行状态与订阅 |
+| GetState / WatchState | 当前运行状态与订阅（含设备状态、音频缓冲与车端 Wi-Fi/4G 网络信号 `network`） |
 | AcquireControl / RenewControl / ReleaseControl | 独占控制权、续期和释放 |
 | SetTargets / StreamTargets | 单次/客户端流目标，支持多个设备组合 |
 | Stop / ZeroNeck | 全部停止、停止锁定及颈部运行时归零 |
@@ -146,9 +150,9 @@ robotctl zero-neck --mask 3
 | RunAction / CancelAction | 执行与取消预设、序列或时间点动作 |
 | PlayAudio / GetAudioState / StopAudio | PCM16 音频流、缓冲/播放状态和停止 |
 
-取得控制权后带返回的 token 下发目标，租约 200..5000 ms，必须显式续期。控制权到期/释放会停止底盘、颈部和双臂并取消动作。`Stop` 不需要租约，可抢占排队请求；它撤销旧 token。`latch=true` 后，新的 Acquire 必须显式 `clear_latch=true`。停止状态表示中枢已清除运动目标并请求设备停止，实际执行结果查看故障与设备反馈。
+取得控制权后带返回的 token 下发目标，租约 200..5000 ms，必须显式续期。控制权到期或释放时，底盘切换驻车、双臂停止、动作取消，颈部保持最后的位置目标。`Stop` 不需要租约，可抢占排队请求；它撤销旧 token。`latch=true` 后，新的 Acquire 必须显式 `clear_latch=true`。停止状态表示中枢已清除运动目标并请求设备停止，实际执行结果查看故障与设备反馈。
 
-底盘目标另有 100..1000 ms 的 `ttl_ms`；租约心跳不能延长旧速度目标。到期会单独停止底盘并驻车。颈部、机械臂位置保持至新目标或租约到期。所有目标先整体验证，再访问设备；设备 I/O 失败会停止整机、关闭连接并进入故障状态。ACK/revision 表示目标已接受，不表示到位。
+底盘目标另有 100..1000 ms 的 `ttl_ms`；租约心跳不能延长旧速度目标。到期会单独停止底盘并驻车。颈部在普通断开后仍保持位置，急停会关闭颈部输出。所有目标先整体验证，再访问设备；设备 I/O 失败会停止整机、关闭连接并进入故障状态。ACK/revision 表示目标已接受，不表示到位。
 
 控制线程串行拥有 H7、两个 UART 与数据库，普通请求队列最多 64 条。停止/取消请求使用独立优先队列。tonic 异步处理 RPC，音频线程独立拥有 ALSA 与小型 PCM 队列，不经过运动指令队列。请求超时不会自动重发，客户端应查询状态。
 
@@ -160,7 +164,7 @@ TAS5756M 已预配置，robotd 直接打开系统 ALSA 声卡，不操作驱动�
 
 ## 动作开发
 
-动作预设（`Action.preset`）保存关节角度、可选眼屏表情和默认运动时间 `move_ms`。用 `CapturePreset` 可直接保存当前回读的姿态；它只采集选中的部件，回读失效时拒绝保存。机械臂姿态以弧度存储，执行时按当前标定换算为设备指令。
+动作预设（`Action.preset`）保存关节角度、可选眼屏表情和默认运动时间 `move_ms`。用 `CapturePreset` 可直接保存当前回读的姿态；它只采集选中的部件，回读失效时拒绝保存。勾选腰部时请求 `PresetCapture.waist=true`，保存实测角度 `targets.waist.angle_rad`，预设或序列的运动时间写入 `duration_ms`。腰部平滑插值由 H7 执行，序列自定义曲线仍作用于双臂。机械臂姿态以弧度存储，执行时按当前标定换算为设备指令。
 
 动作序列（`Action.sequence`）只引用预设，不嵌套其他序列。每一步可以覆盖预设的 `move_ms`，并在运动时间后等待 `hold_ms`；计时从目标发送完成开始。启动时展开为执行快照，随后编辑预设只影响下次执行。仍被序列引用的预设不能删除。表情在发送该步目标时切换，保持到下一次显式切换。
 
